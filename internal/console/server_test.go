@@ -217,6 +217,22 @@ func TestQuarantine(t *testing.T) {
 	assert.Equal(t, "fresh", body.Quarantine[0].Pkg)
 }
 
+func TestQuarantine_MetadataSource(t *testing.T) {
+	f := newFixture(t)
+	ev := blockEvent("metadata-hold", time.Now().Add(time.Hour))
+	ev.Source = "metadata"
+	f.store.Record(ev)
+	require.NoError(t, f.store.Flush(t.Context()))
+	var body struct {
+		Quarantine []struct {
+			Source string `json:"source"`
+		} `json:"quarantine"`
+	}
+	require.Equal(t, 200, getJSON(t, f.srv.URL+"/api/quarantine", &body))
+	require.Len(t, body.Quarantine, 1)
+	require.Equal(t, "metadata", body.Quarantine[0].Source)
+}
+
 func TestPolicyGetAndPut(t *testing.T) {
 	f := newFixture(t)
 

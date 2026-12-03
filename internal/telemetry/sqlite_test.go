@@ -35,6 +35,7 @@ func recordEvent(t *testing.T, repo telemetry.Repo, ev gate.Event) {
 func TestSQLiteRepo_RecordBatchRoundTrips(t *testing.T) {
 	repo := newRepo(t)
 	ev := gate.Event{
+		Source:    "metadata",
 		RequestID: "r1", Time: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
 		Ecosystem: "npm", Package: "left-pad", Version: "1.0.0",
 		Verdict: gate.VerdictBlock, Gate: gate.GateSupply, Reason: "package_younger_than_min_age",
@@ -48,6 +49,7 @@ func TestSQLiteRepo_RecordBatchRoundTrips(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, got, 1)
 	assert.Equal(t, "r1", got[0].RequestID)
+	assert.Equal(t, "metadata", got[0].Source)
 	assert.Equal(t, "left-pad", got[0].Package)
 	assert.Equal(t, gate.VerdictBlock, got[0].Verdict)
 	assert.Equal(t, []string{"supply_chain"}, got[0].BlockedBy)

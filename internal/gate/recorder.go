@@ -37,6 +37,7 @@ type Event struct {
 	LatencyMS  int64
 	HTTPStatus int
 	Reason     string
+	Source     string   // "metadata" for preliminary holds; empty means artifact
 	BlockedBy  []string // "supply_chain" | "cve" | "malware" | "denylist"
 
 	// CVE block details.

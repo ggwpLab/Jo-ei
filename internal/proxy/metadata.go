@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/rs/zerolog"
 
@@ -140,11 +139,13 @@ func (h *Handler) proxyMetadata(w http.ResponseWriter, r *http.Request, mref *ga
 	}
 
 	var undated int
-	filtered, err := filterer.FilterVersions(fetch.doc, mref, h.versionDecider(r.Context(), mref, &undated), linkBase)
+	decisions := newMetadataDecisions(r.Context(), h.cfg.Policy, h.cfg.Filter)
+	filtered, err := filterer.FilterVersions(fetch.doc, mref, decisions.versionDecider(mref, &undated), linkBase)
 	if err != nil {
 		failMetadata(w, log.Error().Err(err))
 		return
 	}
+	h.recordMetadataHolds(r.Context(), decisions)
 	if undated > 0 {
 		// The abbreviated packument has no publish dates at all, so min-age
 		// cannot speak for it. Say so once, or "why does pnpm still get 423"
@@ -292,25 +293,7 @@ func (h *Handler) fetchMetadataDocument(r *http.Request, key string, limit int64
 // versions the document gave no publish date for, so the caller can say once
 // that the age rule had nothing to judge.
 func (h *Handler) versionDecider(ctx context.Context, mref *gate.MetadataRef, undated *int) gate.VersionDecider {
-	return func(version string, publishedAt time.Time) bool {
-		ref := &gate.PackageRef{Ecosystem: mref.Ecosystem, Name: mref.Name, Version: version}
-
-		// An empty ScanResult means "not scanned", not "clean": only the
-		// denylist verdict is trustworthy here, so no other reason may hide a
-		// version.
-		if h.cfg.Policy != nil {
-			if d := h.cfg.Policy.Evaluate(ref, &gate.ScanResult{}); !d.Allowed && d.Reason == gate.ReasonDenylisted {
-				return false
-			}
-		}
-		// Document shapes without per-version publish dates leave the age check
-		// mute; the artifact gate still applies it at download time.
-		if publishedAt.IsZero() {
-			*undated++
-			return true
-		}
-		return h.cfg.Filter.Check(ctx, ref, &gate.PackageMetadata{PublishedAt: publishedAt}).Allowed
-	}
+	return newMetadataDecisions(ctx, h.cfg.Policy, h.cfg.Filter).versionDecider(mref, undated)
 }
 
 // readMetadataDocument reads a decompressed metadata document, at most limit

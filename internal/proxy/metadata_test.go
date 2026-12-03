@@ -3,8 +3,10 @@ package proxy
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -16,8 +18,34 @@ import (
 	"github.com/ggwpLab/Jo-ei/internal/config"
 	"github.com/ggwpLab/Jo-ei/internal/gate"
 	"github.com/ggwpLab/Jo-ei/internal/proxy/adapters"
+	"github.com/ggwpLab/Jo-ei/internal/storage"
 	"github.com/ggwpLab/Jo-ei/internal/supplychain"
+	"github.com/ggwpLab/Jo-ei/internal/telemetry"
 )
+
+func TestMetadata_AgeHoldsReachQuarantine(t *testing.T) {
+	fresh := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+	doc := fmt.Sprintf(`{"name":"pkg","versions":{"1.0.0":{"dist":{"tarball":"https://registry.npmjs.org/pkg/-/pkg-1.0.0.tgz"}},"2.0.0":{"dist":{"tarball":"https://registry.npmjs.org/pkg/-/pkg-2.0.0.tgz"}}},"time":{"1.0.0":"2020-01-01T00:00:00Z","2.0.0":%q}}`, fresh.Format(time.RFC3339))
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(doc)) }))
+	defer up.Close()
+	db, err := storage.Open(filepath.Join(t.TempDir(), "state.db"))
+	require.NoError(t, err)
+	defer db.Close()
+	store, err := telemetry.Open(db, 30, 365, zerolog.Nop())
+	require.NoError(t, err)
+	defer store.Close()
+	h := NewHandler(HandlerConfig{Adapter: adapters.NewNPMAdapter([]string{up.URL}), Filter: supplychain.NewFilter(config.SupplyChainConfig{Mode: "enforce", MinAgeHours: 24}, nil), Recorder: store, Logger: zerolog.Nop()})
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/pkg", nil))
+	require.Equal(t, 200, w.Code)
+	require.NotContains(t, w.Body.String(), "pkg-2.0.0.tgz")
+	require.NoError(t, store.Flush(context.Background()))
+	holds := store.Quarantine(context.Background(), time.Now())
+	require.Len(t, holds, 1)
+	require.Equal(t, "2.0.0", holds[0].Version)
+	require.Equal(t, "supply", holds[0].Gate)
+	require.Equal(t, fresh.Add(24*time.Hour), holds[0].BlockUntil)
+}
 
 func TestSyntheticETag_IsStableAndBodyDependent(t *testing.T) {
 	a := syntheticETag([]byte(`{"versions":{"1.2.0":{}}}`))

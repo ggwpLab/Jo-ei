@@ -90,6 +90,14 @@ var ErrNoServableVersions = errors.New("no version left with a rewritable downlo
 // that version, which leaves any age-based rule mute.
 type VersionDecider func(version string, publishedAt time.Time) bool
 
+// ArtifactDecider applies metadata-only policy to an individual distribution.
+type ArtifactDecider func(*PackageRef, time.Time) bool
+
+// MetadataPolicy returns one immutable, versioned policy for a response build.
+type MetadataPolicy interface {
+	MetadataSnapshot() (PolicyDecider, SCFilter, uint64)
+}
+
 // FilteredDocument is the result of rewriting a metadata document.
 type FilteredDocument struct {
 	// Body is the document to serve, re-encoded with every download link

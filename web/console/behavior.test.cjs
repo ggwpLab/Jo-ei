@@ -76,6 +76,12 @@ test("pipeline retains success and policy-block behavior", () => {
   assert.deepEqual(Array.from(ui.buildFlow(), (item) => item.block), [null, null, 2]);
 });
 
+test("metadata holds preserve their source while legacy events remain artifacts", async () => {
+  const ui = loadConsole({ requests: [{ source: "metadata" }, {}] });
+  const { rows } = await ui.JOEI.pageRequests({});
+  assert.deepEqual(Array.from(rows, (row) => row.source), ["metadata", "artifact"]);
+});
+
 test("pipeline shows an error label and red gate in every treatment", () => {
   const ui = loadConsole();
   const flow = { idle: false, tokenState: "rejected", cur: { pkg: "broken", eco: "pypi", block: 2, verdict: "ERROR" }, glow: ["idle", "idle", "block", "idle"], leftPct: 62.5 };
