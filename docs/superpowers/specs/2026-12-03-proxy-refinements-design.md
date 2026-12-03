@@ -1,6 +1,6 @@
 # Proxy, metadata, and UI refinements
 
-Date: 2026-12-03. Status: revised design for approval; implementation has not started.
+Date: 2026-12-03. Status: approved by the owner; implementation has not started.
 
 ## Intent and agreed decisions
 
@@ -23,7 +23,8 @@ The owner selected:
 - The metadata cache stores **ready filtered responses** and is invalidated
   when policy changes.
 
-The remaining concrete decisions below are Codex proposals for approval.
+The concrete defaults and boundaries below were proposed by Codex and accepted
+with the owner's design approval.
 Keep the existing Go, SQLite, and React stack. Work takes place on a feature
 branch and produces a PR into main, validated under the project's rules.
 
@@ -138,13 +139,13 @@ from one metadata document do not collide in the UI. Include age rejections
 from the all-rejected fallback. Holds become visible after normal asynchronous
 telemetry commit. Observation loss on a full buffer never changes admission.
 
-Proposed boundary: quarantine remains a list of temporary age holds. Denylist
+Agreed boundary: quarantine remains a list of temporary age holds. Denylist
 retains its permanent block without an invented release deadline. Do not
 create new age holds in off or dry_run mode.
 
 ### Ready metadata cache
 
-Use one memory-bounded in-process cache for npm/PyPI. Proposed defaults:
+Use one memory-bounded in-process cache for npm/PyPI. Defaults:
 60-second TTL and a shared 256 MiB budget for retained bodies and headers.
 The cache starts empty after restart. Evict least recently used entries;
 serve an oversized entry through the ordinary path without retaining it.
