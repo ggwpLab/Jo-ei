@@ -2,12 +2,13 @@
 
 const GATE_ORDER = ["cache", "supply", "cve", "malware"];
 
-// Maps a blocked request's gate key to its index in GATE_ORDER. Several keys
+// Maps an unsuccessful request's gate key to its index in GATE_ORDER. Several keys
 // collapse onto the Supply Chain gate: min-age holds, denylist, and the
 // alternate "supply_chain" spelling all surface there.
 const GATE_BLOCK_INDEX = {
   cache: 0, supply: 1, supply_chain: 1, denylist: 1, cve: 2, malware: 3,
   scan_incomplete: 3,
+  image_scan: 3,
 };
 
 // How many recent requests the procession cycles through before re-snapshotting.
@@ -24,8 +25,10 @@ function buildFlow() {
     if (r.verdict === "BLOCK") {
       const key = (r.blocked_by && r.blocked_by[0]) || "supply";
       block = GATE_BLOCK_INDEX[key] != null ? GATE_BLOCK_INDEX[key] : 1;
+    } else if (r.verdict === "ERROR") {
+      block = GATE_BLOCK_INDEX[r.gate] != null ? GATE_BLOCK_INDEX[r.gate] : 0;
     }
-    return { pkg: r.pkg, eco, block };
+    return { pkg: r.pkg, eco, block, verdict: r.verdict };
   });
 }
 
@@ -226,19 +229,26 @@ function ScannerStrip() {
 }
 
 /* ---------- the hero card ---------- */
+function gateFlowLabel(flow, stats) {
+  if (flow.idle) return "Awaiting traffic — no requests yet";
+  if (flow.tokenState === "rejected") {
+    const stage = stats[GATE_ORDER[flow.cur.block]].label;
+    return flow.cur.verdict === "ERROR"
+      ? `✕ ${flow.cur.pkg} error at ${stage}`
+      : `✕ ${flow.cur.pkg} rejected at ${stage}`;
+  }
+  return flow.tokenState === "purified"
+    ? `✓ ${flow.cur.pkg} purified — served`
+    : `Purifying ${flow.cur.pkg}…`;
+}
+
 function GateHero({ treatment, setTreatment }) {
   useJoeiData();
   const enabled = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   const flow = useGateFlow(enabled);
   const stats = JOEI.gateStats;
 
-  const stateLabel = flow.idle
-    ? "Awaiting traffic — no requests yet"
-    : flow.tokenState === "rejected"
-    ? `✕ ${flow.cur.pkg} rejected at ${stats[GATE_ORDER[flow.cur.block]].label}`
-    : flow.tokenState === "purified"
-    ? `✓ ${flow.cur.pkg} purified — served`
-    : `Purifying ${flow.cur.pkg}…`;
+  const stateLabel = gateFlowLabel(flow, stats);
 
   return (
     <div className="card hero">
