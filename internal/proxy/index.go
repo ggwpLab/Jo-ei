@@ -81,11 +81,18 @@ func (h *Handler) proxyIndex(w http.ResponseWriter, r *http.Request, rw gate.Ind
 		return
 	}
 
-	out, err := rw.RewriteIndex(doc, resp.Header.Get("Content-Type"), r.URL.Path)
+	decisions := newMetadataDecisions(r.Context(), h.cfg.Policy, h.cfg.Filter)
+	var out gate.IndexRewrite
+	if filterer, ok := rw.(gate.IndexFilterer); ok {
+		out, err = filterer.FilterIndex(r.Context(), doc, resp.Header.Get("Content-Type"), r.URL.Path, int64(maxMB)<<20, decisions.Decide)
+	} else {
+		out, err = rw.RewriteIndex(doc, resp.Header.Get("Content-Type"), r.URL.Path)
+	}
 	if err != nil {
 		h.failIndex(w, log.Error().Err(err), "unparseable upstream index")
 		return
 	}
+	h.recordMetadataHolds(r.Context(), decisions)
 	if len(out.Dropped) > 0 {
 		examples := out.Dropped
 		if len(examples) > maxLoggedDrops {

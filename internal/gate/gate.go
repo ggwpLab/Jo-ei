@@ -152,6 +152,11 @@ type IndexRewriter interface {
 	RewriteIndex(doc []byte, contentType, requestPath string) (IndexRewrite, error)
 }
 
+// IndexFilterer adds per-file policy to a safely rewritten index document.
+type IndexFilterer interface {
+	FilterIndex(ctx context.Context, doc []byte, contentType, requestPath string, maxBytes int64, decide ArtifactDecider) (IndexRewrite, error)
+}
+
 // ArtifactPathMatcher is an optional RegistryAdapter capability: recognising a
 // request path as an artifact download even when NormalizeRequest cannot name
 // the package and version in it. The handler refuses such a request instead
