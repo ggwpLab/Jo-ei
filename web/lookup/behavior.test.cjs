@@ -90,3 +90,10 @@ test("diagnostic cards show each verdict without policy controls", () => {
     assert.doesNotMatch(text(card), /Add to allowlist|Add to denylist/);
   }
 });
+
+test("Docker result retains the digest from the build error alongside its tag", () => {
+  const ui = loadLookup();
+  const card = ui.LookupResult({ view: { found: true, result: { verdict: "BLOCK", eco: "docker", pkg: "library/test", ver: "3.21", requested_ver: "sha256:amd", ts: "2026-12-03T10:00:00Z", gate: "image_scan" } } });
+  assert.ok(text(card).includes("sha256:amd"));
+  assert.ok(text(card).includes("3.21"));
+});

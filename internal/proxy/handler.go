@@ -175,6 +175,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer done()
 	w = &connectedWriter{ResponseWriter: w, client: r.Context()}
 	r = r.Clone(workCtx)
+	// Denylist enforcement also applies without a CVE scanner and on cache hits.
+	if h.cfg.Policy != nil {
+		decision := h.cfg.Policy.Evaluate(ref, &gate.ScanResult{})
+		if !decision.Allowed && decision.Reason == gate.ReasonDenylisted {
+			h.blockCVE(w, requestID, ref, decision, record)
+			return
+		}
+	}
 	if entry, found := h.cfg.Cache.Get(ref); found {
 		h.serveCached(r.Context(), w, requestID, ref, entry, record, log)
 		return

@@ -144,9 +144,7 @@ func run(ctx context.Context, cfgPath string) (runErr error) {
 	}
 	shared.cveScanner = sc.cve
 	shared.avScanner = sc.av
-	if cfg.CVE.Enabled {
-		shared.policy = st.policy
-	}
+	shared.policy = st.policy
 
 	routes, err := buildProxyRoutes(cfg, shared, sc, up, st.policy, st.cache, mx)
 	if err != nil {

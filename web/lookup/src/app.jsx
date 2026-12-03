@@ -39,6 +39,7 @@ function LookupResult({ view }) {
     <h2 className="lookup-package mono">{event.pkg}<span className="muted">@{event.ver}</span></h2>
     <p className="lookup-explanation">{outcome.message}</p>
     <dl className="kv lookup-facts">
+      {event.requested_ver && <><dt>Requested reference</dt><dd className="mono">{event.requested_ver}</dd></>}
       <dt>Observed</dt><dd><time dateTime={event.ts}>{formatPackageTime(event.ts)}</time></dd>
       <dt>Stage</dt><dd>{event.gate || "Unknown"}</dd>
       <dt>Source</dt><dd>{event.source === "metadata" ? "Preliminary metadata filtering" : "Artifact request"}</dd>

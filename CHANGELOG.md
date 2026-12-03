@@ -24,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   client disconnect; service shutdown retains control of downloads and rechecks.
 - Gate Pipeline stops ERROR at the failed stage and renders it red in all
   three treatments.
+- Denylist enforcement also covers cached artifacts and disabled CVE scanning.
+- Public Docker lookup retains the exact requested digest alongside display tags.
 - OSV and Trivy findings retain actual CVSS assessments; the UI distinguishes
   unavailable scores from a real 0.0.
 - Upstream metadata absent from every mirror returns 404 instead of 502.

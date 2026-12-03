@@ -10,8 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ggwpLab/Jo-ei/internal/gate"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ggwpLab/Jo-ei/internal/gate"
 )
 
 func TestPyPIFilter_AllRejectedKeepsOnlySafeLinks(t *testing.T) {

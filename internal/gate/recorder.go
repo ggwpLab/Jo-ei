@@ -40,6 +40,9 @@ type Event struct {
 	Source     string   // "metadata" for preliminary holds; empty means artifact
 	BlockedBy  []string // "supply_chain" | "cve" | "malware" | "denylist"
 
+	// RequestedVersion retains the exact Docker digest when Version shows its tag.
+	RequestedVersion string `json:",omitempty"`
+
 	// CVE block details.
 	CVEs []CVEFinding
 

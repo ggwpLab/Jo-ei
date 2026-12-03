@@ -4,11 +4,12 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/ggwpLab/Jo-ei/internal/gate"
 	cvss20 "github.com/pandatix/go-cvss/20"
 	cvss30 "github.com/pandatix/go-cvss/30"
 	cvss31 "github.com/pandatix/go-cvss/31"
 	cvss40 "github.com/pandatix/go-cvss/40"
+
+	"github.com/ggwpLab/Jo-ei/internal/gate"
 )
 
 type osvSeverity struct {

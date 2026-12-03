@@ -163,6 +163,16 @@ func (r *Runtime) MetadataSnapshot() (gate.PolicyDecider, gate.SCFilter, uint64)
 	return s.engine, s.filter, s.revision
 }
 
+func (r *Runtime) PublishMetadata(revision uint64, publish func()) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.cur.Load().revision != revision {
+		return false
+	}
+	publish()
+	return true
+}
+
 var validModes = map[string]bool{"enforce": true, "dry_run": true, "off": true}
 var validSeverities = map[string]bool{"CRITICAL": true, "HIGH": true, "MEDIUM": true, "LOW": true}
 

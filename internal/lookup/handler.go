@@ -11,10 +11,11 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/rs/zerolog"
+
 	"github.com/ggwpLab/Jo-ei/internal/gate"
 	"github.com/ggwpLab/Jo-ei/internal/logx"
 	"github.com/ggwpLab/Jo-ei/internal/proxy/adapters"
-	"github.com/rs/zerolog"
 )
 
 type resultStore interface {
@@ -84,20 +85,21 @@ func coordinates(r *http.Request) (gate.PackageRef, bool) {
 
 // The public response deliberately contains only package-diagnostic fields.
 type resultJSON struct {
-	RequestID string       `json:"request_id"`
-	TS        time.Time    `json:"ts"`
-	Eco       string       `json:"eco"`
-	Pkg       string       `json:"pkg"`
-	Ver       string       `json:"ver"`
-	Verdict   string       `json:"verdict"`
-	Gate      string       `json:"gate"`
-	HTTP      int          `json:"http"`
-	Lat       int64        `json:"lat"`
-	Reason    string       `json:"reason,omitempty"`
-	Source    string       `json:"source"`
-	CVEs      []cveJSON    `json:"cves,omitempty"`
-	Malware   *malwareJSON `json:"malware,omitempty"`
-	Supply    *supplyJSON  `json:"supply,omitempty"`
+	RequestID    string       `json:"request_id"`
+	TS           time.Time    `json:"ts"`
+	Eco          string       `json:"eco"`
+	Pkg          string       `json:"pkg"`
+	Ver          string       `json:"ver"`
+	RequestedVer string       `json:"requested_ver,omitempty"`
+	Verdict      string       `json:"verdict"`
+	Gate         string       `json:"gate"`
+	HTTP         int          `json:"http"`
+	Lat          int64        `json:"lat"`
+	Reason       string       `json:"reason,omitempty"`
+	Source       string       `json:"source"`
+	CVEs         []cveJSON    `json:"cves,omitempty"`
+	Malware      *malwareJSON `json:"malware,omitempty"`
+	Supply       *supplyJSON  `json:"supply,omitempty"`
 }
 type cveJSON struct {
 	ID       string   `json:"id"`
@@ -116,6 +118,7 @@ type supplyJSON struct {
 
 func toResult(ev gate.Event) resultJSON {
 	result := resultJSON{RequestID: ev.RequestID, TS: ev.Time, Eco: ev.Ecosystem, Pkg: ev.Package, Ver: ev.Version, Verdict: ev.Verdict, Gate: ev.Gate, HTTP: ev.HTTPStatus, Lat: ev.LatencyMS, Reason: ev.Reason, Source: ev.Source}
+	result.RequestedVer = ev.RequestedVersion
 	if result.Source == "" {
 		result.Source = "artifact"
 	}

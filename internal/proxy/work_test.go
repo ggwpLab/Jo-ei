@@ -5,9 +5,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/ggwpLab/Jo-ei/internal/logx"
 	"github.com/ggwpLab/Jo-ei/internal/proxy"
-	"github.com/stretchr/testify/require"
 )
 
 func TestWorkGroup_DetachesClientAndPreservesValues(t *testing.T) {

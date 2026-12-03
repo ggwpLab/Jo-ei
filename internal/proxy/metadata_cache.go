@@ -5,6 +5,7 @@ import (
 	"container/list"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -12,10 +13,11 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/sync/singleflight"
+
 	"github.com/ggwpLab/Jo-ei/internal/gate"
 	"github.com/ggwpLab/Jo-ei/internal/httpx"
 	"github.com/ggwpLab/Jo-ei/internal/logx"
-	"golang.org/x/sync/singleflight"
 )
 
 // MetadataCache retains ready responses, bounded across every registry.
@@ -103,9 +105,11 @@ func (c *MetadataCache) put(key string, response *metadataResponse) {
 
 // Capture the existing cold path rather than duplicate its HTTP/parser rules.
 type metadataCapture struct {
-	header http.Header
-	body   bytes.Buffer
-	status int
+	header   http.Header
+	body     bytes.Buffer
+	status   int
+	maxBytes int64
+	overflow bool
 }
 
 func (w *metadataCapture) Header() http.Header { return w.header }
@@ -118,15 +122,20 @@ func (w *metadataCapture) Write(p []byte) (int, error) {
 	if w.status == 0 {
 		w.status = 200
 	}
+	if w.status != http.StatusOK && int64(w.body.Len())+int64(len(p)) > w.maxBytes {
+		w.overflow = true
+		return 0, errors.New("non-document metadata response exceeds the size cap")
+	}
 	return w.body.Write(p)
 }
 
 func (h *Handler) serveMetadataCached(w http.ResponseWriter, r *http.Request, process func(*Handler, http.ResponseWriter, *http.Request)) {
 	c := h.cfg.MetadataCache
-	if c == nil || h.cfg.MetadataPolicy == nil || c.maxBytes <= 0 || c.ttl <= 0 || r.Method != http.MethodGet || (r.Body != nil && r.Body != http.NoBody) || r.Header.Get("Cache-Control") != "" || r.Header.Get("Pragma") != "" {
+	if c == nil || h.cfg.MetadataPolicy == nil || c.maxBytes <= 0 || c.ttl <= 0 || r.Method != http.MethodGet || (r.Body != nil && r.Body != http.NoBody) {
 		process(h, w, r)
 		return
 	}
+	refresh := r.Header.Get("Cache-Control") != "" || r.Header.Get("Pragma") != ""
 	base, err := h.cfg.PublicBase.Base(r)
 	if err != nil {
 		writeJSONError(w, 400, "bad_forwarded_header")
@@ -137,39 +146,50 @@ func (h *Handler) serveMetadataCached(w http.ResponseWriter, r *http.Request, pr
 		policy, filter, revision := h.cfg.MetadataPolicy.MetadataSnapshot()
 		sum := sha256.Sum256([]byte(identity + "\x00" + strconv.FormatUint(revision, 10)))
 		key := hex.EncodeToString(sum[:])
-		response := c.get(key)
-		if response == nil {
-			v, _, _ := c.group.Do(key, func() (any, error) {
-				if ready := c.get(key); ready != nil {
-					return metadataFlight{response: ready, shareable: true}, nil
-				}
-				result := h.buildMetadata(r, process, policy, filter, c.ttl)
-				_, _, current := h.cfg.MetadataPolicy.MetadataSnapshot()
-				if current != revision {
-					return metadataFlight{obsolete: true}, nil
-				}
-				if result.shareable {
+		build := func(cacheable bool) metadataFlight {
+			result := h.buildMetadata(r, process, policy, filter, c.ttl)
+			current := h.cfg.MetadataPolicy.PublishMetadata(revision, func() {
+				if cacheable && result.shareable {
 					c.put(key, result.response)
 				}
 				for _, ev := range result.events {
-					h.recordMetadataEvent(r.Context(), ev)
+					if h.cfg.Recorder != nil {
+						h.cfg.Recorder.Record(ev)
+					}
 				}
-				result.events = nil
-				return result, nil
 			})
-			result := v.(metadataFlight)
+			if !current {
+				return metadataFlight{obsolete: true}
+			}
+			// Diagnostic sinks may block; keep them outside the policy lock.
+			for _, ev := range result.events {
+				h.logMetadataEvent(r.Context(), ev)
+			}
+			result.events = nil
+			return result
+		}
+		var response *metadataResponse
+		if !refresh {
+			response = c.get(key)
+		}
+		if response == nil {
+			var result metadataFlight
+			if refresh {
+				result = build(false)
+			} else {
+				v, _, _ := c.group.Do(key, func() (any, error) {
+					if ready := c.get(key); ready != nil {
+						return metadataFlight{response: ready, shareable: true}, nil
+					}
+					return build(true), nil
+				})
+				result = v.(metadataFlight)
+				if !result.obsolete && !result.shareable && result.owner != r {
+					result = build(false)
+				}
+			}
 			if result.obsolete {
 				continue
-			}
-			if !result.shareable && result.owner != r {
-				result = h.buildMetadata(r, process, policy, filter, c.ttl)
-				_, _, current := h.cfg.MetadataPolicy.MetadataSnapshot()
-				if current != revision {
-					continue
-				}
-				for _, ev := range result.events {
-					h.recordMetadataEvent(r.Context(), ev)
-				}
 			}
 			response = result.response
 		}
@@ -203,8 +223,16 @@ func (h *Handler) buildMetadata(r *http.Request, process func(*Handler, http.Res
 	cfg.Filter = filter
 	worker := NewHandler(cfg)
 	worker.metadataBuild = &metadataBuild{}
-	capture := &metadataCapture{header: make(http.Header)}
+	maxMB := h.cfg.IndexMaxMB
+	if maxMB <= 0 {
+		maxMB = defaultIndexMaxMB
+	}
+	capture := &metadataCapture{header: make(http.Header), maxBytes: int64(maxMB) << 20}
 	process(worker, capture, request)
+	if capture.overflow {
+		capture = &metadataCapture{header: make(http.Header), maxBytes: 1024}
+		writeJSONError(capture, http.StatusBadGateway, "metadata_response_too_large")
+	}
 	response := &metadataResponse{header: capture.header, body: capture.body.Bytes(), status: capture.status}
 	if response.status == 0 {
 		response.status = http.StatusOK

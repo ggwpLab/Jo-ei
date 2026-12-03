@@ -6,9 +6,10 @@ import (
 	"sort"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/ggwpLab/Jo-ei/internal/gate"
 	"github.com/ggwpLab/Jo-ei/internal/logx"
-	"github.com/google/uuid"
 )
 
 type metadataDecisions struct {
@@ -84,8 +85,12 @@ func (h *Handler) recordMetadataHolds(ctx context.Context, d *metadataDecisions)
 }
 
 func (h *Handler) recordMetadataEvent(ctx context.Context, ev gate.Event) {
-	logx.Outcome(logx.Logger(ctx, h.metaLog).With().Str("event_id", ev.RequestID).Str("ecosystem", ev.Ecosystem).Str("package", ev.Package).Str("version", ev.Version).Logger(), ev)
+	h.logMetadataEvent(ctx, ev)
 	if h.cfg.Recorder != nil {
 		h.cfg.Recorder.Record(ev)
 	}
+}
+
+func (h *Handler) logMetadataEvent(ctx context.Context, ev gate.Event) {
+	logx.Outcome(logx.Logger(ctx, h.metaLog).With().Str("event_id", ev.RequestID).Str("ecosystem", ev.Ecosystem).Str("package", ev.Package).Str("version", ev.Version).Logger(), ev)
 }

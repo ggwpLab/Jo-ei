@@ -68,6 +68,9 @@ CREATE TABLE IF NOT EXISTS async_write_state (
 );
 `, `
 CREATE INDEX IF NOT EXISTS idx_events_package_latest ON events(ecosystem, package, version, ts DESC, id DESC);
+`, `
+ALTER TABLE events ADD COLUMN requested_version TEXT NOT NULL DEFAULT '';
+CREATE INDEX idx_events_requested_latest ON events(ecosystem, package, requested_version, ts DESC, id DESC);
 `}
 
 const defaultEventRetentionDays = 30
@@ -160,11 +163,11 @@ func (r *sqliteRepo) RecordBatch(ctx context.Context, token string, events []Bat
 		if _, err := tx.ExecContext(ctx, `
 		INSERT INTO events
 			(ts, request_id, ecosystem, package, version, verdict, gate, reason,
-			 http_status, published_at, block_until, detail_json)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			 http_status, published_at, block_until, detail_json, requested_version)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			unixNanoOrZero(ev.Time), ev.RequestID, ev.Ecosystem, ev.Package, ev.Version,
 			ev.Verdict, ev.Gate, ev.Reason, ev.HTTPStatus,
-			unixNanoOrZero(ev.PublishedAt), unixNanoOrZero(ev.BlockUntil), string(blob),
+			unixNanoOrZero(ev.PublishedAt), unixNanoOrZero(ev.BlockUntil), string(blob), ev.RequestedVersion,
 		); err != nil {
 			return err
 		}
@@ -365,7 +368,11 @@ func (r *sqliteRepo) Page(ctx context.Context, verdict, text string, cursor Curs
 
 func (r *sqliteRepo) Latest(ctx context.Context, ref gate.PackageRef) (gate.Event, bool, error) {
 	var detail string
-	err := r.db.QueryRowContext(ctx, `SELECT detail_json FROM events WHERE ecosystem=? AND package=? AND version=? ORDER BY ts DESC, id DESC LIMIT 1`, ref.Ecosystem, ref.Name, ref.Version).Scan(&detail)
+	err := r.db.QueryRowContext(ctx, `SELECT detail_json FROM (
+		SELECT id, ts, detail_json FROM events WHERE ecosystem=? AND package=? AND version=?
+		UNION ALL
+		SELECT id, ts, detail_json FROM events WHERE ecosystem=? AND package=? AND requested_version=?
+	) ORDER BY ts DESC, id DESC LIMIT 1`, ref.Ecosystem, ref.Name, ref.Version, ref.Ecosystem, ref.Name, ref.Version).Scan(&detail)
 	if errors.Is(err, sql.ErrNoRows) {
 		return gate.Event{}, false, nil
 	}

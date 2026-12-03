@@ -20,6 +20,7 @@ import (
 	"github.com/ggwpLab/Jo-ei/internal/gate"
 	"github.com/ggwpLab/Jo-ei/internal/proxy"
 	"github.com/ggwpLab/Jo-ei/internal/proxy/adapters"
+	"github.com/ggwpLab/Jo-ei/internal/scanner"
 	"github.com/ggwpLab/Jo-ei/internal/supplychain"
 )
 
@@ -171,5 +172,67 @@ func TestWorkGroup_ShutdownCancelsCacheRecheck(t *testing.T) {
 	case <-finished:
 	case <-time.After(time.Second):
 		t.Fatal("cache recheck did not join")
+	}
+}
+
+func TestWorkGroup_ShutdownCancelsRealAVSockets(t *testing.T) {
+	for _, engine := range []string{"clamav", "icap"} {
+		t.Run(engine, func(t *testing.T) {
+			listener, err := net.Listen("tcp", "127.0.0.1:0")
+			require.NoError(t, err)
+			defer listener.Close()
+			accepted := make(chan net.Conn, 1)
+			go func() {
+				conn, err := listener.Accept()
+				if err == nil {
+					accepted <- conn
+				}
+			}()
+			var av gate.AVScanner
+			if engine == "clamav" {
+				av, err = scanner.NewClamAVScanner("tcp:"+listener.Addr().String(), 3*time.Second)
+			} else {
+				av, err = scanner.NewICAPScanner("tcp:"+listener.Addr().String(), "av", 3*time.Second)
+			}
+			require.NoError(t, err)
+			up := makeUpstream(t, "pkg", "1.0.0", 72)
+			defer up.Close()
+			work, fc := proxy.NewWorkGroup(), newFakeCache()
+			temp := t.TempDir()
+			h := proxy.NewHandler(proxy.HandlerConfig{Adapter: adapters.NewPyPIAdapter([]string{up.URL}), Cache: fc, Filter: supplychain.NewFilter(config.SupplyChainConfig{Mode: "off"}, nil), AVScanner: av, Work: work, TempDir: temp, Logger: zerolog.Nop()})
+			finished := make(chan struct{})
+			go func() {
+				h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/packages/pkg-1.0.0-py3-none-any.whl", nil))
+				close(finished)
+			}()
+			conn := <-accepted
+			defer conn.Close()
+			// Read some protocol bytes so cancellation occurs after the connection opens.
+			require.NoError(t, conn.SetReadDeadline(time.Now().Add(time.Second)))
+			_, err = conn.Read(make([]byte, 1024))
+			require.NoError(t, err)
+			deadline, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+			defer cancel()
+			stopped := make(chan error, 1)
+			go func() { stopped <- work.Shutdown(deadline) }()
+			var late bool
+			select {
+			case err := <-stopped:
+				require.ErrorIs(t, err, context.DeadlineExceeded)
+			case <-time.After(500 * time.Millisecond):
+				late = true
+				conn.Close()
+				<-stopped
+			}
+			<-finished
+			require.False(t, late, "shutdown waited for AV socket timeout")
+			ref, ok := adapters.NewPyPIAdapter(nil).NormalizeRequest(httptest.NewRequest("GET", "/packages/pkg-1.0.0-py3-none-any.whl", nil))
+			require.True(t, ok)
+			_, found := fc.Get(ref)
+			require.False(t, found)
+			files, err := os.ReadDir(temp)
+			require.NoError(t, err)
+			require.Empty(t, files)
+		})
 	}
 }

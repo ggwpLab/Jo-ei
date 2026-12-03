@@ -8,17 +8,19 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/rs/zerolog"
+	"github.com/stretchr/testify/require"
+
 	"github.com/ggwpLab/Jo-ei/internal/config"
 	"github.com/ggwpLab/Jo-ei/internal/gate"
 	"github.com/ggwpLab/Jo-ei/internal/policy"
 	"github.com/ggwpLab/Jo-ei/internal/proxy/adapters"
-	"github.com/rs/zerolog"
-	"github.com/stretchr/testify/require"
 )
 
 const cacheTestDocument = `{"name":"pkg","versions":{"1":{"dist":{"tarball":"https://registry.npmjs.org/pkg/-/pkg-1.tgz"}}},"time":{"1":"2020-01-01T00:00:00Z"}}`
@@ -124,6 +126,12 @@ func TestMetadataCache_RequestIsolation(t *testing.T) {
 }
 
 func TestMetadataCache_PolicyChangeDuringBuildDiscardsHolds(t *testing.T) {
+	for _, refresh := range []bool{false, true} {
+		t.Run(fmt.Sprint(refresh), func(t *testing.T) { metadataPolicyChangeDuringBuild(t, refresh) })
+	}
+}
+
+func metadataPolicyChangeDuringBuild(t *testing.T, refresh bool) {
 	entered, release := make(chan struct{}), make(chan struct{})
 	var once sync.Once
 	doc := fmt.Sprintf(`{"name":"pkg","versions":{"1":{"dist":{"tarball":"https://registry.npmjs.org/pkg/-/pkg-1.tgz"}},"2":{"dist":{"tarball":"https://registry.npmjs.org/pkg/-/pkg-2.tgz"}}},"time":{"1":"2020-01-01T00:00:00Z","2":%q}}`, time.Now().UTC().Format(time.RFC3339))
@@ -140,7 +148,13 @@ func TestMetadataCache_PolicyChangeDuringBuildDiscardsHolds(t *testing.T) {
 	var events atomic.Int32
 	h.cfg.Recorder = metadataRecorderFunc(func(gate.Event) { events.Add(1) })
 	done := make(chan *httptest.ResponseRecorder, 1)
-	go func() { done <- cachedMetadataRequest(h, httptest.NewRequest("GET", "/pkg", nil)) }()
+	go func() {
+		r := httptest.NewRequest("GET", "/pkg", nil)
+		if refresh {
+			r.Header.Set("Cache-Control", "no-cache")
+		}
+		done <- cachedMetadataRequest(h, r)
+	}()
 	<-entered
 	params := p.Current()
 	params.Mode = "off"
@@ -314,4 +328,76 @@ func TestMetadataCache_WarmResponseAndPolicyUpdate(t *testing.T) {
 	require.Equal(t, 200, third.Code)
 	require.Contains(t, third.Body.String(), "pkg-2.tgz")
 	require.Equal(t, int32(2), fetches.Load())
+}
+
+func TestMetadataCache_ForcedRefreshDoesNotSharePrivateResponses(t *testing.T) {
+	var fetches atomic.Int32
+	entered := make(chan struct{}, 2)
+	release := make(chan struct{})
+	h, _, _ := cachedMetadataFixture(t, func(w http.ResponseWriter, _ *http.Request) {
+		n := fetches.Add(1)
+		entered <- struct{}{}
+		<-release
+		w.Header().Set("Set-Cookie", fmt.Sprintf("session=%d", n))
+		_, _ = io.WriteString(w, cacheTestDocument)
+	})
+	responses := make(chan *httptest.ResponseRecorder, 2)
+	for i := 0; i < 2; i++ {
+		go func() {
+			r := httptest.NewRequest("GET", "/pkg", nil)
+			r.Header.Set("Cache-Control", "no-cache")
+			responses <- cachedMetadataRequest(h, r)
+		}()
+	}
+	<-entered
+	// Allow the second caller to join a flight if refresh accidentally coalesces.
+	select {
+	case <-entered:
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(release)
+	first, second := <-responses, <-responses
+	require.Equal(t, 200, first.Code)
+	require.Equal(t, 200, second.Code)
+	require.NotEqual(t, first.Header().Get("Set-Cookie"), second.Header().Get("Set-Cookie"))
+	require.Equal(t, int32(2), fetches.Load())
+}
+
+func TestMetadataCache_PublicationSerializesPolicyUpdate(t *testing.T) {
+	doc := fmt.Sprintf(`{"name":"pkg","versions":{"1":{},"2":{},"3":{}},"time":{"1":"2020-01-01T00:00:00Z","2":%q,"3":%q}}`, time.Now().UTC().Format(time.RFC3339), time.Now().UTC().Format(time.RFC3339))
+	h, p, _ := cachedMetadataFixture(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, doc) })
+	entered, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	h.cfg.Recorder = metadataRecorderFunc(func(gate.Event) { once.Do(func() { close(entered); <-release }) })
+	finished := make(chan struct{})
+	go func() { cachedMetadataRequest(h, httptest.NewRequest("GET", "/pkg", nil)); close(finished) }()
+	<-entered
+	updated := make(chan error, 1)
+	go func() { params := p.Current(); params.Mode = "off"; updated <- p.Apply(params) }()
+	var early bool
+	select {
+	case err := <-updated:
+		require.NoError(t, err)
+		early = true
+	case <-time.After(30 * time.Millisecond):
+	}
+	close(release)
+	<-finished
+	if !early {
+		require.NoError(t, <-updated)
+	}
+	require.False(t, early, "policy update completed in the middle of publishing an old batch")
+}
+
+func TestMetadataCache_BoundsNonDocumentBody(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusMultipleChoices)
+		_, _ = io.WriteString(w, strings.Repeat("x", 2<<20))
+	}))
+	defer up.Close()
+	p := policy.NewRuntime(config.SupplyChainConfig{Mode: "off"}, config.CVEConfig{}, config.PolicyProfile{}, nil)
+	h := NewHandler(HandlerConfig{Adapter: adapters.NewPyPIAdapter([]string{up.URL}), Filter: p, Policy: p, MetadataPolicy: p, MetadataCache: NewMetadataCache(1<<20, time.Minute), IndexMaxMB: 1, Logger: zerolog.Nop()})
+	response := cachedMetadataRequest(h, httptest.NewRequest("GET", "/simple/pkg/", nil))
+	require.Equal(t, 502, response.Code)
+	require.Less(t, response.Body.Len(), 1024)
 }

@@ -8,11 +8,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rs/zerolog"
+	"github.com/stretchr/testify/require"
+
 	"github.com/ggwpLab/Jo-ei/internal/config"
 	"github.com/ggwpLab/Jo-ei/internal/proxy/adapters"
 	"github.com/ggwpLab/Jo-ei/internal/supplychain"
-	"github.com/rs/zerolog"
-	"github.com/stretchr/testify/require"
 )
 
 func TestIndex_FiltersFreshPyPIFiles(t *testing.T) {

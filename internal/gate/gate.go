@@ -96,6 +96,9 @@ type ArtifactDecider func(*PackageRef, time.Time) bool
 // MetadataPolicy returns one immutable, versioned policy for a response build.
 type MetadataPolicy interface {
 	MetadataSnapshot() (PolicyDecider, SCFilter, uint64)
+	// PublishMetadata executes a bounded, nonblocking publication only while
+	// revision is current, serialized with policy updates. No network I/O.
+	PublishMetadata(revision uint64, publish func()) bool
 }
 
 // FilteredDocument is the result of rewriting a metadata document.

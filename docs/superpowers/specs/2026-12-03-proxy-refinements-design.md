@@ -1,6 +1,6 @@
 # Proxy, metadata, and UI refinements
 
-Date: 2026-12-03. Status: approved and implemented; final verification and independent review in progress.
+Date: 2026-12-03. Status: implemented; independent review findings addressed and local validation complete.
 
 ## Intent and agreed decisions
 
@@ -278,4 +278,26 @@ Store environment/measurement artifacts outside the repository in Codex memory.
 Exact helper names, public route names, the CVSS library after compatibility
 checks, function boundaries, test placement, and visual details within the
 existing design system. A step-by-step plan follows design approval. This
-document does not claim that issues have been reproduced in tests or fixed.
+document records the approved scope; implementation evidence is summarized below.
+
+## Implementation evidence
+
+All eight refinements are implemented. The final independent branch review found
+six material issues; each was reproduced and fixed in one regression-test pass:
+artifact denylist enforcement without OSV/on cache hits, isolated forced metadata
+refresh, atomic hold publication versus policy updates, cancellation of real AV
+sockets, bounded non-document metadata capture, and Docker digest lookup aliases.
+Metadata publication is serialized with policy updates; diagnostic log writes and
+HTTP response writes remain outside the policy lock. Existing Docker observations
+without a requested digest are preserved and cannot gain that missing alias.
+
+Validation: full Go unit/race and integration/race suites, build, golangci-lint
+2.12.2, reproducible web generation, 12 JavaScript behavior tests, release-note
+checks, and desktop/mobile public-page checks. The browser check covers verdicts,
+CVSS, metadata holds, No data, injected read failure, and absence of console API
+requests. Environment-specific logs and screenshots are kept outside the repo.
+
+A synthetic 1000-version/file gzip microbenchmark measured npm cold responses at
+14.60–15.14 ms versus warm 12.63–16.07 us; PyPI cold at 19.39–20.03 ms versus warm
+5.71–6.35 us. CPU and allocations also fell on the warm path. These figures describe
+this in-process workload, not production installation performance.

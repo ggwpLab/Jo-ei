@@ -65,6 +65,8 @@ func (s *ClamAVScanner) Scan(ctx context.Context, filePath string) (*gate.AVResu
 		return nil, fmt.Errorf("connecting to clamd: %w", err)
 	}
 	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
 
 	deadline := time.Now().Add(s.timeout)
 	if dl, ok := ctx.Deadline(); ok && dl.Before(deadline) {

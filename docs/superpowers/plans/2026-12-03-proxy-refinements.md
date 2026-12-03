@@ -362,23 +362,23 @@ and Codex memory/roadmap. Product changes remain limited to Tasks 1–8.
 **Interfaces:** No new product interfaces. Preserve the existing feature branch
 and produce a reviewable PR into main after the chosen review workflow.
 
-- [ ] **Run unit/race validation:**
+- [x] **Run unit/race validation:**
   `docker run --rm --mount type=bind,source=.,target=/src -v joei-gomod:/go/pkg/mod -v joei-gocache:/root/.cache/go-build -w /src -e GOTOOLCHAIN=local golang:1.26.11 go test ./... -race`.
   Require PASS for every package.
-- [ ] **Run integration/race validation:**
+- [x] **Run integration/race validation:**
   `docker run --rm --mount type=bind,source=.,target=/src -v joei-gomod:/go/pkg/mod -v joei-gocache:/root/.cache/go-build -w /src -e GOTOOLCHAIN=local golang:1.26.11 go test -tags integration ./integration/... -race`.
   Require PASS, including metadata quarantine and disconnect/cache scenarios.
-- [ ] **Build and verify generated assets:** Use the same Docker invocation
+- [x] **Build and verify generated assets:** Use the same Docker invocation
   for `go build ./...` and `go generate ./web`. Run both Node behavior suites,
   check generated bundles are reproducible, `git diff --check`, gofmt on changed
   Go files, project release-notes checks, and golangci-lint v2.12.2 as in CI.
   Require zero failures and no uncommitted generation drift.
-- [ ] **Review the branch:** Follow the selected execution workflow's review
+- [x] **Review the branch:** Follow the selected execution workflow's review
   requirement. Check cache revision races, shutdown/dependency order, public
   exposure, score presence, and the complete spec checklist. Fix material
   findings and rerun checks justified by those fixes. Document actual measured
   metadata performance and any remaining limits; do not broaden unrelated work.
-- [ ] **Finish:** Commit required docs/status updates, record validation and
+- [x] **Finish:** Commit required docs/status updates, record validation and
   task status in independent Codex memory, and prepare the PR with concrete
   behavior and validation evidence. Do not mark the stage complete until all
   eight refinements and required checks are finished.

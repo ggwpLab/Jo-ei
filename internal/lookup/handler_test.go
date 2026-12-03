@@ -8,10 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ggwpLab/Jo-ei/internal/gate"
-	"github.com/ggwpLab/Jo-ei/internal/lookup"
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ggwpLab/Jo-ei/internal/gate"
+	"github.com/ggwpLab/Jo-ei/internal/lookup"
 )
 
 type lookupStore struct {
@@ -75,4 +76,14 @@ func TestLookup_ReturnsDiagnosticFields(t *testing.T) {
 	require.Contains(t, w.Body.String(), `"cvss":null`)
 	require.Contains(t, w.Body.String(), `"source":"metadata"`)
 	require.Equal(t, "no-store", w.Header().Get("Cache-Control"))
+}
+
+func TestLookup_ReturnsRequestedDockerDigest(t *testing.T) {
+	s := &lookupStore{found: true, event: gate.Event{Ecosystem: "docker", Package: "library/test", Version: "3.21", RequestedVersion: "sha256:amd", Verdict: "BLOCK"}}
+	w := httptest.NewRecorder()
+	lookup.NewHandler(s, zerolog.Nop()).ServeHTTP(w, httptest.NewRequest("GET", "/lookup/api/result?ecosystem=docker&name=library%2Ftest&version=sha256%3Aamd", nil))
+	require.Equal(t, 200, w.Code)
+	require.Contains(t, w.Body.String(), `"requested_ver":"sha256:amd"`)
+	require.Contains(t, w.Body.String(), `"ver":"3.21"`)
+	require.Equal(t, "sha256:amd", s.ref.Version)
 }

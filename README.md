@@ -255,7 +255,9 @@ build reports that a package could not be downloaded. This standalone public
 page needs no login. Enter the ecosystem, package name, and exact version,
 tag, or digest to see the last recorded outcome and its date: allowed,
 blocked with a reason, or a processing error. Details include CVSS assessments,
-malware findings, and age-hold deadlines when available.
+malware findings, and age-hold deadlines when available. Docker observations
+retain the requested digest alongside a known display tag, so either can locate
+the same result. Historical records without that digest cannot be backfilled.
 
 The page reads recorded observations without downloading or scanning a package.
 It shows **No data** when no retained observation exists. HTTP 404 responses
@@ -423,7 +425,8 @@ Retention is configurable via `database.event_retention_days` (default 30) and
 
 Every package download goes through this pipeline:
 
-1. **Cache lookup** — if the artifact was previously approved and cached, it is served
+1. **Cache lookup** — the current denylist is checked first, including when CVE
+   scanning is disabled. If the artifact was previously approved and cached, it is served
    immediately with `X-Joei-Cache: HIT`. No upstream contact.
 
 2. **Supply Chain Filter** — fetches version metadata from the upstream registry and checks

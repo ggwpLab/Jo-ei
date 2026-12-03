@@ -5,10 +5,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/ggwpLab/Jo-ei/internal/config"
 	"github.com/ggwpLab/Jo-ei/internal/gate"
 	"github.com/ggwpLab/Jo-ei/internal/supplychain"
-	"github.com/stretchr/testify/require"
 )
 
 func TestMetadataDecisions_FileDeadlinesAndUniqueHolds(t *testing.T) {

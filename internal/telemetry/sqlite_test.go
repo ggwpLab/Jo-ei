@@ -3,6 +3,7 @@ package telemetry_test
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"testing"
@@ -361,4 +362,22 @@ func TestSQLiteRepo_HeavyReadsHonourContext(t *testing.T) {
 	_, err = repo.DailyMetrics(ctx, 30)
 	assert.ErrorIs(t, err, context.Canceled, "DailyMetrics")
 	assert.ErrorIs(t, repo.Prune(ctx), context.Canceled, "Prune")
+}
+
+func TestSQLiteRepo_LatestDockerDigestAlias(t *testing.T) {
+	repo := newRepo(t)
+	var ev gate.Event
+	require.NoError(t, json.Unmarshal([]byte(`{"Ecosystem":"docker","Package":"library/test","Version":"3.21","RequestedVersion":"sha256:amd","Verdict":"BLOCK"}`), &ev))
+	ev.Time = time.Now()
+	recordEvent(t, repo, ev)
+	for _, version := range []string{"3.21", "sha256:amd"} {
+		got, found, err := repo.Latest(t.Context(), gate.PackageRef{Ecosystem: "docker", Name: "library/test", Version: version})
+		require.NoError(t, err)
+		require.True(t, found, version)
+		require.Equal(t, "BLOCK", got.Verdict)
+		require.Equal(t, "3.21", got.Version)
+	}
+	rows, _, err := repo.Page(t.Context(), "", "", telemetry.Cursor{}, 10)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
 }

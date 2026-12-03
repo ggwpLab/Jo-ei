@@ -572,3 +572,21 @@ func TestHandlerSlowGateRecordsBackgroundError(t *testing.T) {
 
 	rec.waitFor(t, func(e gate.Event) bool { return e.Verdict == gate.VerdictError && e.Reason == "gate_error" })
 }
+
+func TestHandlerBlockedMultiArchPreservesRequestedDigest(t *testing.T) {
+	srvURL, repo, tag, digest := newMultiArchServer(t)
+	rec := &recspy{}
+	h := New(HandlerDeps{Upstreams: []string{srvURL}, Scanner: stubScanner{findings: []gate.CVEFinding{{ID: "CVE-1", Severity: gate.SeverityHigh}}}, AV: stubAV{}, Filter: allowFilter{}, Policy: findingPolicy{}, Cache: newFakeCache(), Recorder: rec, Logger: zerolog.Nop()})
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/"+repo+"/manifests/"+tag, nil))
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", "/"+repo+"/manifests/"+digest, nil))
+	if w.Code != 403 || len(rec.events) != 1 {
+		t.Fatalf("status=%d events=%+v", w.Code, rec.events)
+	}
+	blob, _ := json.Marshal(rec.events[0])
+	var fields map[string]any
+	_ = json.Unmarshal(blob, &fields)
+	if fields["RequestedVersion"] != digest || fields["Version"] != tag {
+		t.Fatalf("lost requested reference: %s", blob)
+	}
+}
