@@ -392,3 +392,18 @@ them; Task 3 defines the work lifetime before metadata coalescing uses it;
 Task 7 defines nullable score semantics before public presentation uses it.
 Task 8 keeps both public routes outside console auth while testing that auth
 still protects console APIs. No additional product feature is included.
+
+## Owner follow-up: configuration and readability
+
+Keep the existing PR and its behavior. Add `cache.metadata.ttl_seconds` and
+`cache.metadata.max_size_mb`, defaulting to 60 seconds and 256 MiB. YAML and
+environment overrides follow the existing loader. Zero disables response
+retention; negative or overflowing values fail validation. Disabled retention
+still uses immutable policy snapshots and coordinated quarantine publication.
+
+- [x] Reproduce missing config support and disabled-cache snapshot regressions;
+  wire the settings, document defaults/units/zero behavior, and verify in Docker.
+- [x] Simplify metadata response construction and remove the test-only decider
+  wrapper, preserving policy, HTTP, cancellation and credential behavior.
+- [x] Run unit/integration race suites, build, lint and JS behavior checks;
+  review the focused diff and update the existing PR and Codex memory.

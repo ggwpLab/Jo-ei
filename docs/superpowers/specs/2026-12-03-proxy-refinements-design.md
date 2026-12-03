@@ -147,6 +147,10 @@ create new age holds in off or dry_run mode.
 
 Use one memory-bounded in-process cache for npm/PyPI. Defaults:
 60-second TTL and a shared 256 MiB budget for retained bodies and headers.
+These are defaults for `cache.metadata.ttl_seconds` and
+`cache.metadata.max_size_mb`, configurable through YAML or environment variables
+at startup. Either zero disables retention while preserving policy snapshots,
+filtering and quarantine publication; negative or overflowing values are invalid.
 The cache starts empty after restart. Evict least recently used entries;
 serve an oversized entry through the ordinary path without retaining it.
 Do not add a separate persistent cache of source documents.

@@ -108,7 +108,7 @@ func run(ctx context.Context, cfgPath string) (runErr error) {
 	}
 
 	shared := sharedDeps{
-		metadataCache:  proxy.NewMetadataCache(256<<20, 60*time.Second),
+		metadataCache:  proxy.NewMetadataCache(int64(cfg.Cache.Metadata.MaxSizeMB)<<20, time.Duration(cfg.Cache.Metadata.TTLSeconds)*time.Second),
 		metadataPolicy: st.policy,
 		work:           work,
 		filter:         st.policy,

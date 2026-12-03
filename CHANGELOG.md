@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   recorded result, diagnostic details, or No data without starting new checks.
 - Ready filtered npm/PyPI metadata caching with a 60-second TTL, a shared
   256 MiB budget, policy/age invalidation, and credential/address isolation.
+- Configurable metadata cache TTL and size through `cache.metadata.ttl_seconds`
+  and `cache.metadata.max_size_mb`; either zero disables retention.
 - PyPI age and denylist filtering for HTML Simple, JSON Simple, and legacy JSON
   indexes, using individual file upload dates. Preliminary age holds from
   npm/PyPI metadata filtering now appear in quarantine.

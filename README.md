@@ -459,8 +459,10 @@ Age rejections discovered in metadata also appear in quarantine, marked as
 preliminary metadata observations.
 
 Ready filtered npm/PyPI GET responses share a process-local LRU cache: a
-60-second TTL and a total 256 MiB budget for retained identity/gzip bodies and
-headers. Policy updates and the next age-hold expiry invalidate affected
+60-second TTL (`cache.metadata.ttl_seconds`) and a total 256 MiB budget
+(`cache.metadata.max_size_mb`) for retained identity/gzip bodies and headers.
+Either setting at `0` disables retention while keeping filtering and quarantine.
+Policy updates and the next age-hold expiry invalidate affected
 responses sooner. Upstream freshness restrictions, credentials, representation,
 and the proxy's public address remain isolated. Client responses require
 revalidation (`private, no-cache`); responses that forbid caching are not retained.

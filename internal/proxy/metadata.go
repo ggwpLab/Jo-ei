@@ -290,15 +290,6 @@ func (h *Handler) fetchMetadataDocument(r *http.Request, key string, limit int64
 	return res.fetch, res.atts, res.err
 }
 
-// versionDecider builds the per-version predicate the filter asks. It mirrors
-// what the artifact gate would decide at download time, limited to the rules
-// that need no network call: the denylist and the age check. undated counts the
-// versions the document gave no publish date for, so the caller can say once
-// that the age rule had nothing to judge.
-func (h *Handler) versionDecider(ctx context.Context, mref *gate.MetadataRef, undated *int) gate.VersionDecider {
-	return newMetadataDecisions(ctx, h.cfg.Policy, h.cfg.Filter).versionDecider(mref, undated)
-}
-
 // readMetadataDocument reads a decompressed metadata document, at most limit
 // bytes of it (0 = no cap). A non-nil rest means the document cannot be
 // rewritten: either it is larger than limit, in which case rest is positioned

@@ -126,12 +126,12 @@ func TestMetadataCache_RequestIsolation(t *testing.T) {
 }
 
 func TestMetadataCache_PolicyChangeDuringBuildDiscardsHolds(t *testing.T) {
-	for _, refresh := range []bool{false, true} {
-		t.Run(fmt.Sprint(refresh), func(t *testing.T) { metadataPolicyChangeDuringBuild(t, refresh) })
+	for _, mode := range []string{"cached", "refresh", "zero_size", "zero_ttl"} {
+		t.Run(mode, func(t *testing.T) { metadataPolicyChangeDuringBuild(t, mode) })
 	}
 }
 
-func metadataPolicyChangeDuringBuild(t *testing.T, refresh bool) {
+func metadataPolicyChangeDuringBuild(t *testing.T, mode string) {
 	entered, release := make(chan struct{}), make(chan struct{})
 	var once sync.Once
 	doc := fmt.Sprintf(`{"name":"pkg","versions":{"1":{"dist":{"tarball":"https://registry.npmjs.org/pkg/-/pkg-1.tgz"}},"2":{"dist":{"tarball":"https://registry.npmjs.org/pkg/-/pkg-2.tgz"}}},"time":{"1":"2020-01-01T00:00:00Z","2":%q}}`, time.Now().UTC().Format(time.RFC3339))
@@ -146,11 +146,17 @@ func metadataPolicyChangeDuringBuild(t *testing.T, refresh bool) {
 		_, _ = io.WriteString(w, doc)
 	})
 	var events atomic.Int32
+	if mode == "zero_size" {
+		h.cfg.MetadataCache.maxBytes = 0
+	}
+	if mode == "zero_ttl" {
+		h.cfg.MetadataCache.ttl = 0
+	}
 	h.cfg.Recorder = metadataRecorderFunc(func(gate.Event) { events.Add(1) })
 	done := make(chan *httptest.ResponseRecorder, 1)
 	go func() {
 		r := httptest.NewRequest("GET", "/pkg", nil)
-		if refresh {
+		if mode == "refresh" {
 			r.Header.Set("Cache-Control", "no-cache")
 		}
 		done <- cachedMetadataRequest(h, r)
@@ -254,6 +260,29 @@ func TestMetadataCache_ExpiryRebuildsReadyResponse(t *testing.T) {
 	<-time.After(15 * time.Millisecond)
 	require.Equal(t, 200, cachedMetadataRequest(h, httptest.NewRequest("GET", "/pkg", nil)).Code)
 	require.Equal(t, int32(2), fetches.Load())
+}
+
+func TestMetadataCache_ZeroDisablesRetention(t *testing.T) {
+	for _, zeroTTL := range []bool{false, true} {
+		t.Run(fmt.Sprint(zeroTTL), func(t *testing.T) {
+			var fetches atomic.Int32
+			h, _, adapter := cachedMetadataFixture(t, func(w http.ResponseWriter, _ *http.Request) {
+				fetches.Add(1)
+				_, _ = io.WriteString(w, cacheTestDocument)
+			})
+			if zeroTTL {
+				h.cfg.MetadataCache.ttl = 0
+			} else {
+				h.cfg.MetadataCache.maxBytes = 0
+			}
+			for i := 0; i < 2; i++ {
+				require.Equal(t, 200, cachedMetadataRequest(h, httptest.NewRequest("GET", "/pkg", nil)).Code)
+			}
+			require.Equal(t, int32(2), fetches.Load())
+			require.Equal(t, int32(2), adapter.calls.Load())
+			require.Empty(t, h.cfg.MetadataCache.items)
+		})
+	}
 }
 
 func TestMetadataCache_AgeTransitionExpiresBeforeTTL(t *testing.T) {

@@ -47,10 +47,10 @@ type metadataBuild struct {
 	expires  time.Time
 }
 type metadataFlight struct {
-	response            *metadataResponse
-	owner               *http.Request
-	shareable, obsolete bool
-	events              []gate.Event
+	response  *metadataResponse
+	owner     *http.Request
+	shareable bool
+	events    []gate.Event
 }
 
 func NewMetadataCache(maxBytes int64, ttl time.Duration) *MetadataCache {
@@ -131,11 +131,11 @@ func (w *metadataCapture) Write(p []byte) (int, error) {
 
 func (h *Handler) serveMetadataCached(w http.ResponseWriter, r *http.Request, process func(*Handler, http.ResponseWriter, *http.Request)) {
 	c := h.cfg.MetadataCache
-	if c == nil || h.cfg.MetadataPolicy == nil || c.maxBytes <= 0 || c.ttl <= 0 || r.Method != http.MethodGet || (r.Body != nil && r.Body != http.NoBody) {
+	if c == nil || h.cfg.MetadataPolicy == nil || r.Method != http.MethodGet || (r.Body != nil && r.Body != http.NoBody) {
 		process(h, w, r)
 		return
 	}
-	refresh := r.Header.Get("Cache-Control") != "" || r.Header.Get("Pragma") != ""
+	refresh := c.maxBytes <= 0 || c.ttl <= 0 || r.Header.Get("Cache-Control") != "" || r.Header.Get("Pragma") != ""
 	base, err := h.cfg.PublicBase.Base(r)
 	if err != nil {
 		writeJSONError(w, 400, "bad_forwarded_header")
@@ -159,7 +159,7 @@ func (h *Handler) serveMetadataCached(w http.ResponseWriter, r *http.Request, pr
 				}
 			})
 			if !current {
-				return metadataFlight{obsolete: true}
+				return metadataFlight{}
 			}
 			// Diagnostic sinks may block; keep them outside the policy lock.
 			for _, ev := range result.events {
@@ -184,12 +184,9 @@ func (h *Handler) serveMetadataCached(w http.ResponseWriter, r *http.Request, pr
 					return build(true), nil
 				})
 				result = v.(metadataFlight)
-				if !result.obsolete && !result.shareable && result.owner != r {
+				if result.response != nil && !result.shareable && result.owner != r {
 					result = build(false)
 				}
-			}
-			if result.obsolete {
-				continue
 			}
 			response = result.response
 		}
@@ -217,11 +214,8 @@ func (h *Handler) buildMetadata(r *http.Request, process func(*Handler, http.Res
 	request.Header.Del("If-None-Match")
 	request.Header.Del("If-Modified-Since")
 	request.Header.Set("Accept-Encoding", "identity")
-	cfg := h.cfg
-	cfg.MetadataCache = nil
-	cfg.Policy = policy
-	cfg.Filter = filter
-	worker := NewHandler(cfg)
+	worker := NewHandler(h.cfg)
+	worker.cfg.Policy, worker.cfg.Filter = policy, filter
 	worker.metadataBuild = &metadataBuild{}
 	maxMB := h.cfg.IndexMaxMB
 	if maxMB <= 0 {
@@ -261,14 +255,13 @@ func (response *metadataResponse) write(w http.ResponseWriter, r *http.Request, 
 	}
 	payload := response.body
 	if response.status == http.StatusOK && clientAcceptsGzip(r) {
-		payload = response.gzip
-		if payload == nil {
-			payload, _ = gzipBytes(response.body)
+		compressed := response.gzip
+		if compressed == nil {
+			compressed, _ = gzipBytes(response.body)
 		}
-		if payload != nil {
+		if compressed != nil {
+			payload = compressed
 			w.Header().Set("Content-Encoding", "gzip")
-		} else {
-			payload = response.body
 		}
 	}
 	w.Header().Set("Content-Length", strconv.Itoa(len(payload)))
