@@ -139,9 +139,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	log := logCtx.Logger()
 
-	// Exactly one outcome per intercepted request: a telemetry event and the
-	// matching log line. A nil Recorder disables only the event; telemetry can
-	// never fail a request.
+	// Log every outcome; expected upstream absence/throttling stays log-only.
+	// A nil Recorder disables telemetry, which can never fail a request.
 	start := time.Now()
 	record := func(verdict, gateName, reason string, status int, mod func(*gate.Event)) {
 		ev := gate.Event{
@@ -154,7 +153,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			mod(&ev)
 		}
 		logx.Outcome(log, ev)
-		if h.cfg.Recorder != nil {
+		if h.cfg.Recorder != nil && ev.Recordable() {
 			h.cfg.Recorder.Record(ev)
 		}
 	}

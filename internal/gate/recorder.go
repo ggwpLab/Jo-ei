@@ -1,6 +1,9 @@
 package gate
 
-import "time"
+import (
+	"net/http"
+	"time"
+)
 
 // Verdict values recorded for an intercepted request.
 const (
@@ -46,6 +49,12 @@ type Event struct {
 	// Supply-chain details (also set on PASS when metadata was fetched).
 	PublishedAt time.Time
 	BlockUntil  time.Time // non-zero only for supply-chain blocks
+}
+
+// Recordable excludes expected upstream absence and throttling from telemetry.
+// These outcomes still belong in diagnostic logs and HTTP metrics.
+func (ev Event) Recordable() bool {
+	return ev.Verdict != VerdictError || (ev.HTTPStatus != http.StatusNotFound && ev.HTTPStatus != http.StatusTooManyRequests)
 }
 
 // ReasonDenylisted is the block reason produced by the policy engine for

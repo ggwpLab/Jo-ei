@@ -350,8 +350,8 @@ func TestHandlerManifestUnknownReturns404(t *testing.T) {
 	if !strings.Contains(w.Body.String(), "MANIFEST_UNKNOWN") {
 		t.Errorf("body = %s, want MANIFEST_UNKNOWN error code", w.Body.String())
 	}
-	if len(rec.events) != 1 || rec.events[0].HTTPStatus != http.StatusNotFound || rec.events[0].Reason != "manifest_not_found" {
-		t.Errorf("events = %+v, want one 404 manifest_not_found event", rec.events)
+	if len(rec.events) != 0 {
+		t.Errorf("events = %+v, want no recorded 404 outcome", rec.events)
 	}
 }
 
@@ -387,8 +387,8 @@ func TestHandlerManifestNotFoundPlusThrottledReturns429(t *testing.T) {
 	if got := w.Header().Get("Retry-After"); got != "20" && got != "21" {
 		t.Errorf("Retry-After = %q, want ~20", got)
 	}
-	if len(rec.events) != 1 || rec.events[0].HTTPStatus != http.StatusTooManyRequests || rec.events[0].Reason != "upstream_throttled" {
-		t.Errorf("events = %+v, want one 429 upstream_throttled event", rec.events)
+	if len(rec.events) != 0 {
+		t.Errorf("events = %+v, want no recorded 429 outcome", rec.events)
 	}
 }
 
