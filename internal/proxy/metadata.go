@@ -137,6 +137,9 @@ func (h *Handler) proxyMetadata(w http.ResponseWriter, r *http.Request, mref *ga
 		w.WriteHeader(fetch.status)
 		return
 	}
+	if h.metadataBuild != nil {
+		h.metadataBuild.upstream = fetch.header.Clone()
+	}
 
 	var undated int
 	decisions := newMetadataDecisions(r.Context(), h.cfg.Policy, h.cfg.Filter)
@@ -175,12 +178,7 @@ func (h *Handler) proxyMetadata(w http.ResponseWriter, r *http.Request, mref *ga
 		// Same document, same policy, same address: the copy the client
 		// already has is current.
 		w.Header().Set("ETag", tag)
-		if cc := fetch.header.Get("Cache-Control"); cc != "" {
-			w.Header().Set("Cache-Control", cc)
-		}
-		if vary := fetch.header.Get("Vary"); vary != "" {
-			w.Header().Set("Vary", vary)
-		}
+		metadataClientHeaders(w.Header(), fetch.header)
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
@@ -254,7 +252,12 @@ func (h *Handler) fetchMetadataDocument(r *http.Request, key string, limit int64
 		err   error
 	}
 	v, _, _ := h.metadataGroup.Do(key, func() (any, error) {
-		flightReq := r.Clone(context.WithoutCancel(r.Context()))
+		ctx, done, accepted := h.cfg.Work.Start(r.Context())
+		if !accepted {
+			return result{err: context.Canceled}, nil
+		}
+		defer done()
+		flightReq := r.Clone(ctx)
 		resp, atts, err := h.forwardUpstream(flightReq)
 		if resp == nil {
 			return result{atts: atts, err: err}, nil
@@ -345,6 +348,7 @@ func readMetadataDocument(resp *http.Response, limit int64) (doc []byte, rest io
 // gzip, so rewriting costs the client hop nothing.
 func writeMetadataDocument(w http.ResponseWriter, r *http.Request, header http.Header, status int, body []byte, tag string, log zerolog.Logger) {
 	copyProxyHeaders(w.Header(), header)
+	metadataClientHeaders(w.Header(), header)
 	w.Header().Del("Content-Length")
 	w.Header().Del("Content-Encoding")
 	w.Header().Del("Last-Modified")

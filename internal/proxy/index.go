@@ -46,6 +46,9 @@ func (h *Handler) proxyIndex(w http.ResponseWriter, r *http.Request, rw gate.Ind
 		return
 	}
 	defer resp.Body.Close()
+	if h.metadataBuild != nil {
+		h.metadataBuild.upstream = resp.Header.Clone()
+	}
 
 	if resp.StatusCode != http.StatusOK {
 		if resp.StatusCode < 300 && resp.StatusCode != http.StatusNoContent {
@@ -110,6 +113,7 @@ func (h *Handler) proxyIndex(w http.ResponseWriter, r *http.Request, rw gate.Ind
 	tag := syntheticETag(out.Body)
 	if etagMatches(strings.Join(r.Header.Values("If-None-Match"), ", "), tag) {
 		w.Header().Set("ETag", tag)
+		metadataClientHeaders(w.Header(), resp.Header)
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}

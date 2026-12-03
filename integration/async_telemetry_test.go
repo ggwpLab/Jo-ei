@@ -243,7 +243,7 @@ func TestAsyncTelemetry_CancelledClientKeepsAdmittedEvent(t *testing.T) {
 	h := proxy.NewHandler(proxy.HandlerConfig{Adapter: adapters.NewPyPIAdapter([]string{registry.URL}), Filter: supplychain.NewFilter(config.SupplyChainConfig{Mode: "enforce", MinAgeHours: 24}, nil), Cache: cache.AsArtifactCache(lc), Recorder: cancelAfterAdmission{inner: s, cancel: cancel}, Logger: zerolog.Nop()})
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/packages/py3/c/cancelled/cancelled-1.0.0-py3-none-any.whl", nil).WithContext(ctx))
-	require.Equal(t, 423, w.Code)
+	require.Empty(t, w.Body.String(), "a disconnected client receives no response body")
 	require.ErrorIs(t, ctx.Err(), context.Canceled)
 	release()
 	require.NoError(t, s.Flush(context.Background()))
@@ -254,6 +254,7 @@ func TestAsyncTelemetry_CancelledClientKeepsAdmittedEvent(t *testing.T) {
 		if ev.Package == "cancelled" {
 			found = true
 			assert.Equal(t, gate.VerdictBlock, ev.Verdict)
+			assert.Equal(t, 423, ev.HTTPStatus)
 		}
 	}
 	assert.True(t, found)

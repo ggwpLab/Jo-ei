@@ -134,3 +134,42 @@ func TestClientDisconnect_FinishesArtifactWork(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkGroup_ShutdownCancelsCacheRecheck(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	work := proxy.NewWorkGroup()
+	defer work.Shutdown(context.Background())
+	defer close(release)
+	fc := newFakeCache()
+	ref := &gate.PackageRef{Ecosystem: "pypi", Name: "pkg", Version: "1.0.0", Classifier: "pkg-1.0.0-py3-none-any.whl"}
+	file, err := os.CreateTemp(t.TempDir(), "checked")
+	require.NoError(t, err)
+	_, err = file.WriteString("checked")
+	require.NoError(t, err)
+	require.NoError(t, file.Close())
+	require.NoError(t, fc.Put(ref, file.Name(), true, ""))
+	defer fc.Invalidate(ref)
+	require.NoError(t, fc.MarkMalwareChecked(ref, time.Now().Add(-48*time.Hour)))
+	h := proxy.NewHandler(proxy.HandlerConfig{Adapter: adapters.NewPyPIAdapter(nil), Cache: fc, Logger: zerolog.Nop(), Work: work, MalwareRecheckTTL: time.Hour, AVScanner: &disconnectAV{started: started, release: release, result: gate.AVResult{Clean: true}}})
+	finished := make(chan struct{})
+	go func() {
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/packages/pkg-1.0.0-py3-none-any.whl", nil))
+		close(finished)
+	}()
+	<-started
+	deadline, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+	defer cancel()
+	stopped := make(chan error, 1)
+	go func() { stopped <- work.Shutdown(deadline) }()
+	select {
+	case err := <-stopped:
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+	case <-time.After(time.Second):
+		t.Fatal("cache recheck ignored shutdown cancellation")
+	}
+	select {
+	case <-finished:
+	case <-time.After(time.Second):
+		t.Fatal("cache recheck did not join")
+	}
+}

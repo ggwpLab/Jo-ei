@@ -22,6 +22,8 @@ import (
 
 // HandlerConfig groups dependencies for the ProxyHandler.
 type HandlerConfig struct {
+	MetadataCache  *MetadataCache
+	MetadataPolicy gate.MetadataPolicy
 	// Work owns accepted downloads through client disconnect and service drain.
 	Work       *WorkGroup
 	Adapter    gate.RegistryAdapter
@@ -77,8 +79,9 @@ var hopByHopHeaders = []string{
 
 // Handler is the main HTTP handler: intercepts downloads, applies SC filter, caches, proxies.
 type Handler struct {
-	cfg        HandlerConfig
-	httpClient *http.Client
+	metadataBuild *metadataBuild
+	cfg           HandlerConfig
+	httpClient    *http.Client
 	// log and metaLog are cfg.Logger tagged with this handler's components:
 	// artifact and transparent traffic, and metadata filtering respectively.
 	log     zerolog.Logger
@@ -123,11 +126,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if rw, ok := h.cfg.Adapter.(gate.IndexRewriter); ok && rw.IsIndexRequest(r) {
-			h.proxyIndex(w, r, rw)
+			h.serveMetadataCached(w, r, func(h *Handler, w http.ResponseWriter, r *http.Request) { h.proxyIndex(w, r, rw) })
 			return
 		}
 		if mref, ok := h.metadataFilterRef(r); ok {
-			h.proxyMetadata(w, r, mref)
+			h.serveMetadataCached(w, r, func(h *Handler, w http.ResponseWriter, r *http.Request) { h.proxyMetadata(w, r, mref) })
 			return
 		}
 		// Metadata / simple API — proxy transparently, no interception

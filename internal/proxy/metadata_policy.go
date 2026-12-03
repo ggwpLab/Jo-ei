@@ -73,10 +73,19 @@ func (d *metadataDecisions) versionDecider(mref *gate.MetadataRef, undated *int)
 }
 
 func (h *Handler) recordMetadataHolds(ctx context.Context, d *metadataDecisions) {
+	if h.metadataBuild != nil {
+		h.metadataBuild.events = append(h.metadataBuild.events, d.Events(time.Now())...)
+		h.metadataBuild.expires = d.ExpiresAt()
+		return
+	}
 	for _, ev := range d.Events(time.Now()) {
-		logx.Outcome(logx.Logger(ctx, h.metaLog).With().Str("event_id", ev.RequestID).Str("ecosystem", ev.Ecosystem).Str("package", ev.Package).Str("version", ev.Version).Logger(), ev)
-		if h.cfg.Recorder != nil {
-			h.cfg.Recorder.Record(ev)
-		}
+		h.recordMetadataEvent(ctx, ev)
+	}
+}
+
+func (h *Handler) recordMetadataEvent(ctx context.Context, ev gate.Event) {
+	logx.Outcome(logx.Logger(ctx, h.metaLog).With().Str("event_id", ev.RequestID).Str("ecosystem", ev.Ecosystem).Str("package", ev.Package).Str("version", ev.Version).Logger(), ev)
+	if h.cfg.Recorder != nil {
+		h.cfg.Recorder.Record(ev)
 	}
 }
