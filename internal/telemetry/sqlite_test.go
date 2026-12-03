@@ -57,6 +57,17 @@ func TestSQLiteRepo_RecordBatchRoundTrips(t *testing.T) {
 	assert.True(t, got[0].BlockUntil.Equal(ev.BlockUntil))
 }
 
+func TestSQLiteRepo_CVSSPresenceRoundTrip(t *testing.T) {
+	repo := newRepo(t)
+	recordEvent(t, repo, gate.Event{RequestID: "scores", Time: time.Now(), CVEs: []gate.CVEFinding{{ID: "known", Score: 9.8, ScoreKnown: true}, {ID: "zero", ScoreKnown: true}, {ID: "unknown"}}})
+	events, _, err := repo.Page(t.Context(), "", "", telemetry.Cursor{}, 10)
+	require.NoError(t, err)
+	require.Len(t, events, 1)
+	require.Equal(t, 9.8, *events[0].CVEs[0].CVSS())
+	require.Equal(t, 0.0, *events[0].CVEs[1].CVSS())
+	require.Nil(t, events[0].CVEs[2].CVSS())
+}
+
 func TestSQLiteRepo_RecordBatchAccumulatesCountersAndDaily(t *testing.T) {
 	repo := newRepo(t)
 	today := time.Now().UTC()

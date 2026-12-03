@@ -10,10 +10,10 @@ import (
 // so the JSX screens change minimally.
 
 type cveJSON struct {
-	ID       string  `json:"id"`
-	Severity string  `json:"severity"`
-	CVSS     float64 `json:"cvss"`
-	Summary  string  `json:"summary"`
+	ID       string   `json:"id"`
+	Severity string   `json:"severity"`
+	CVSS     *float64 `json:"cvss"`
+	Summary  string   `json:"summary"`
 }
 
 type malwareJSON struct {
@@ -55,7 +55,7 @@ func toEventJSON(ev gate.Event) eventJSON {
 		Source: ev.Source,
 	}
 	for _, f := range ev.CVEs {
-		out.CVEs = append(out.CVEs, cveJSON{ID: f.ID, Severity: f.Severity.String(), CVSS: f.Score, Summary: f.Summary})
+		out.CVEs = append(out.CVEs, cveJSON{ID: f.ID, Severity: f.Severity.String(), CVSS: f.CVSS(), Summary: f.Summary})
 	}
 	if ev.MalwareEngine != "" || ev.MalwareSignature != "" {
 		out.Malware = &malwareJSON{Engine: ev.MalwareEngine, Signature: ev.MalwareSignature}

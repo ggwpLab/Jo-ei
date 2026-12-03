@@ -72,9 +72,10 @@ func NewTrivyScannerWithRunner(serverURL, scanners string, timeout time.Duration
 type trivyReport struct {
 	Results []struct {
 		Vulnerabilities []struct {
-			VulnerabilityID string `json:"VulnerabilityID"`
-			Severity        string `json:"Severity"`
-			Title           string `json:"Title"`
+			VulnerabilityID string                     `json:"VulnerabilityID"`
+			Severity        string                     `json:"Severity"`
+			Title           string                     `json:"Title"`
+			CVSS            map[string]json.RawMessage `json:"CVSS"`
 		} `json:"Vulnerabilities"`
 	} `json:"Results"`
 }
@@ -102,14 +103,39 @@ func (s *TrivyScanner) ScanImage(ctx context.Context, imageRef string) (*ImageSc
 	var findings []gate.CVEFinding
 	for _, r := range report.Results {
 		for _, v := range r.Vulnerabilities {
+			score, known := trivyScore(v.CVSS)
 			findings = append(findings, gate.CVEFinding{
 				ID:       v.VulnerabilityID,
 				Severity: gate.ParseSeverity(v.Severity),
 				Summary:  v.Title,
+				Score:    score, ScoreKnown: known,
 			})
 		}
 	}
 	return &ImageScanResult{Findings: findings}, nil
+}
+
+func trivyScore(assessments map[string]json.RawMessage) (float64, bool) {
+	best, known := 0.0, false
+	for _, raw := range assessments {
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(raw, &fields) != nil {
+			continue
+		}
+		for _, name := range []string{"V2Score", "V3Score", "V4Score"} {
+			var score *float64
+			if json.Unmarshal(fields[name], &score) != nil || score == nil {
+				continue
+			}
+			if (gate.CVEFinding{Score: *score, ScoreKnown: true}).CVSS() == nil {
+				continue
+			}
+			if !known || *score > best {
+				best, known = *score, true
+			}
+		}
+	}
+	return best, known
 }
 
 // Probe checks Trivy server liveness via its /healthz endpoint (returns "ok"

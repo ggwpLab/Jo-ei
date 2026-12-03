@@ -76,6 +76,15 @@ test("pipeline retains success and policy-block behavior", () => {
   assert.deepEqual(Array.from(ui.buildFlow(), (item) => item.block), [null, null, 2]);
 });
 
+test("CVE cards distinguish an unavailable score from a real zero", () => {
+  const ui = loadConsole();
+  for (const [cvss, expected] of [[null,"CVSS unavailable"],[undefined,"CVSS unavailable"],[0,"0.0"],[9.8,"9.8"]]) {
+    const r = { ts:new Date(), gate:"cve", blocked_by:["cve"], cves:[{id:"CVE-2026-1",severity:"HIGH",cvss,summary:"finding"}] };
+    const text=ui.ThreatDrawer({r}).flat(Infinity);
+    assert.ok(text.includes(expected), `score ${cvss} should render ${expected}`);
+  }
+});
+
 test("metadata holds preserve their source while legacy events remain artifacts", async () => {
   const ui = loadConsole({ requests: [{ source: "metadata" }, {}] });
   const { rows } = await ui.JOEI.pageRequests({});

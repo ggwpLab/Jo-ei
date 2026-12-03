@@ -233,11 +233,20 @@ func (s Severity) AtLeast(threshold Severity) bool {
 
 // CVEFinding represents a single vulnerability found in a package.
 type CVEFinding struct {
-	ID       string   // canonical ID (CVE-YYYY-NNNNN or advisory ID if no CVE alias)
-	Aliases  []string // other IDs (GHSA-…, PYSEC-…, etc.)
-	Severity Severity
-	Summary  string
-	Score    float64 // CVSS score, 0 if unavailable
+	ID         string   // canonical ID (CVE-YYYY-NNNNN or advisory ID if no CVE alias)
+	Aliases    []string // other IDs (GHSA-…, PYSEC-…, etc.)
+	Severity   Severity
+	Summary    string
+	Score      float64
+	ScoreKnown bool // distinguishes a measured zero from an unavailable score
+}
+
+// CVSS also preserves historical positive scores written before ScoreKnown.
+func (f CVEFinding) CVSS() *float64 {
+	if f.Score >= 0 && f.Score <= 10 && (f.ScoreKnown || f.Score > 0) {
+		return &f.Score
+	}
+	return nil
 }
 
 // ScanResult records the outcome of a CVE scan for a package version.
