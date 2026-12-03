@@ -90,6 +90,8 @@ func run(ctx context.Context, cfgPath string) (runErr error) {
 	group := newShutdownGroup(time.Duration(cfg.Server.ShutdownTimeoutSeconds)*time.Second, st.requestWriterFlush)
 	defer group.Close()
 	defer func() { runErr = errors.Join(runErr, st.shutdownWriters(group.Begin(), serverLog)) }()
+	work := proxy.NewWorkGroup()
+	defer func() { runErr = errors.Join(runErr, work.Shutdown(group.Begin())) }()
 
 	up, err := buildUpstream(cfg, mx, serverLog)
 	if err != nil {
@@ -106,6 +108,7 @@ func run(ctx context.Context, cfgPath string) (runErr error) {
 	}
 
 	shared := sharedDeps{
+		work:           work,
 		filter:         st.policy,
 		cache:          cache.AsArtifactCache(st.cache),
 		logger:         logger,

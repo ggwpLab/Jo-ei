@@ -22,6 +22,8 @@ import (
 
 // HandlerConfig groups dependencies for the ProxyHandler.
 type HandlerConfig struct {
+	// Work owns accepted downloads through client disconnect and service drain.
+	Work       *WorkGroup
 	Adapter    gate.RegistryAdapter
 	Filter     gate.SCFilter
 	Cache      gate.ArtifactCache
@@ -92,6 +94,9 @@ type Handler struct {
 
 // NewHandler creates a new ProxyHandler.
 func NewHandler(cfg HandlerConfig) *Handler {
+	if cfg.Work == nil {
+		cfg.Work = NewWorkGroup()
+	}
 	client := cfg.HTTPClient
 	if client == nil {
 		client = &http.Client{Timeout: 60 * time.Second}
@@ -158,6 +163,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	workCtx, done, accepted := h.cfg.Work.Start(r.Context())
+	if !accepted {
+		record(gate.VerdictError, gate.GateCache, "service_stopping", http.StatusServiceUnavailable, nil)
+		h.writeError(w, requestID, ref, http.StatusServiceUnavailable, "service_stopping")
+		return
+	}
+	defer done()
+	w = &connectedWriter{ResponseWriter: w, client: r.Context()}
+	r = r.Clone(workCtx)
 	if entry, found := h.cfg.Cache.Get(ref); found {
 		h.serveCached(r.Context(), w, requestID, ref, entry, record, log)
 		return
@@ -289,6 +303,9 @@ func (h *Handler) proxyTransparent(w http.ResponseWriter, r *http.Request) {
 // returns an error only when the artifact cannot be opened (a 500 is written
 // in that case); streaming errors after headers are sent are logged only.
 func (h *Handler) serveFromCache(w http.ResponseWriter, entry *gate.ArtifactEntry, log zerolog.Logger) error {
+	if connected, ok := w.(*connectedWriter); ok && connected.client.Err() != nil {
+		return nil
+	}
 	f, err := os.Open(entry.ArtifactPath)
 	if err != nil {
 		http.Error(w, "cache read error", http.StatusInternalServerError)

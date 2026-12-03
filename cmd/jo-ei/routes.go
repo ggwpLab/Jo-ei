@@ -21,6 +21,7 @@ import (
 
 // sharedDeps groups dependencies shared across every per-registry handler.
 type sharedDeps struct {
+	work       *proxy.WorkGroup
 	filter     gate.SCFilter
 	cache      gate.ArtifactCache
 	logger     zerolog.Logger
@@ -164,6 +165,7 @@ func minEnabledTTL(a, b time.Duration) time.Duration {
 // shared dependency set.
 func buildHandler(adapter gate.RegistryAdapter, shared sharedDeps) *proxy.Handler {
 	return proxy.NewHandler(proxy.HandlerConfig{
+		Work:                shared.work,
 		Adapter:             adapter,
 		Filter:              shared.filter,
 		Cache:               shared.cache,

@@ -1,6 +1,6 @@
 # Proxy Refinements Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Deliver the eight approved proxy, metadata, CVSS, and public package-lookup refinements.
 
@@ -60,20 +60,20 @@ test `internal/gate/recorder_test.go` (new), `internal/proxy/recorder_test.go`,
 **Interfaces:** Add `func (ev Event) Recordable() bool` in gate. It returns false
 only for ERROR with HTTPStatus 404 or 429. Existing Recorder remains unchanged.
 
-- [ ] **Write regressions:** `TestEventRecordable` uses
+- [x] **Write regressions:** `TestEventRecordable` uses
   `[]struct{ verdict string; status int; want bool }{{"ERROR",404,false},{"ERROR",429,false},{"ERROR",502,true},{"ERROR",503,true},{"BLOCK",403,true}}`.
   Handler tests assert `rec.Code == status`, `len(recorder.events) == 0` for
   excluded outcomes, preserved Retry-After/logs, and one event for 502/503.
   Include metadata upstreams that all return 404 and mixed not-found/throttle.
-- [ ] **Verify red:**
+- [x] **Verify red:**
   `docker run --rm --mount type=bind,source=.,target=/src -v joei-gomod:/go/pkg/mod -v joei-gocache:/root/.cache/go-build -w /src -e GOTOOLCHAIN=local golang:1.26.11 go test ./internal/gate ./internal/proxy ./internal/proxy/dockerproxy -race`.
   Expect new assertions to fail against existing behavior.
-- [ ] **Implement:** Always call logx.Outcome; call Recorder only when
+- [x] **Implement:** Always call logx.Outcome; call Recorder only when
   `ev.Recordable()`. Use upstream.Attempts.AllNotFound before classifying a
   metadata failure as 502. Do not filter old database rows or add a new verdict.
-- [ ] **Verify green:** Repeat the focused command; require PASS, correct HTTP
+- [x] **Verify green:** Repeat the focused command; require PASS, correct HTTP
   statuses/logs, and unchanged recorded 502/503 behavior.
-- [ ] **Commit:** `fix: keep upstream not-found and throttle outcomes in logs`.
+- [x] **Commit:** `fix: keep upstream not-found and throttle outcomes in logs`.
 
 ### Task 2: Render ERROR at the failed gate
 
@@ -84,20 +84,20 @@ only for ERROR with HTTPStatus 404 or 429. Existing Recorder remains unchanged.
 each flow item so ERROR uses red rejection visuals with error-specific text.
 Use ERROR.gate for its stop index. Preserve BLOCK's existing blocked_by mapping.
 
-- [ ] **Write regressions:** Export buildFlow for the existing VM test harness.
+- [x] **Write regressions:** Export buildFlow for the existing VM test harness.
   For each known gate assert `flow.block === gateIndex` for ERROR; assert no
   unsuccessful token becomes purified, including unknown-gate/image_scan
   fallback. Assert the error label differs from a policy rejection. Preserve
   PASS/CACHE and BLOCK examples and all three treatment class selections.
-- [ ] **Verify red:** Generate through Docker with Task 1's Docker prefix and
+- [x] **Verify red:** Generate through Docker with Task 1's Docker prefix and
   `go generate ./web`, then run `node --test web/console/behavior.test.cjs`;
   expect the new ERROR assertions to fail.
-- [ ] **Implement:** Stop ERROR at its gate, map an unknown failed stage to a
+- [x] **Implement:** Stop ERROR at its gate, map an unknown failed stage to a
   conservative visible stop, retain the verdict for labeling, and reuse existing
   red states in Procession/Lanterns/Ink Scroll. Do not merge error/block counters.
-- [ ] **Verify green:** Regenerate and repeat JS tests; require PASS and inspect
+- [x] **Verify green:** Regenerate and repeat JS tests; require PASS and inspect
   all three treatments with an ERROR example.
-- [ ] **Commit:** `fix: stop pipeline error animation at the failed gate`.
+- [x] **Commit:** `fix: stop pipeline error animation at the failed gate`.
 
 ### Task 3: Finish artifact work after client cancellation
 
@@ -114,7 +114,7 @@ stops admissions, drains until its supplied deadline, cancels remaining work,
 and joins it. Add `HandlerConfig.Work *WorkGroup` and matching sharedDeps field;
 NewHandler supplies a private group when none is injected.
 
-- [ ] **Write regressions:** With a real httptest connection, wait for the
+- [x] **Write regressions:** With a real httptest connection, wait for the
   upstream body-read or scanner-start signal and disconnect the client. Assert
   `cache.Get(ref)` eventually finds a full checked artifact, the next request
   has `X-Joei-Cache: HIT`, and upstream/scanner counters do not repeat.
@@ -122,18 +122,18 @@ NewHandler supplies a private group when none is injected.
   and temporary files are removed. Check preserved request_id, transport idle
   timeout, and resource limits. A shutdown test asserts worker cancellation and
   worker completion happen before fake scanner/cache Close, using one deadline.
-- [ ] **Verify red:**
+- [x] **Verify red:**
   `docker run --rm --mount type=bind,source=.,target=/src -v joei-gomod:/go/pkg/mod -v joei-gocache:/root/.cache/go-build -w /src -e GOTOOLCHAIN=local golang:1.26.11 go test ./internal/proxy ./cmd/jo-ei -race`.
   Expect cancellation/cache assertions to fail.
-- [ ] **Implement:** Acquire a work lease for accepted artifact processing;
+- [x] **Implement:** Acquire a work lease for accepted artifact processing;
   use its context for metadata/CVE/download/AV and defer release. Finish cache
   publication even after disconnect; skip client response writes once the
   client is gone, while logging/recording the work outcome. Drain the shared
   group before writer shutdown and dependency close, using group.Begin's budget.
   Avoid changing transparent traffic, Docker lifecycle, or artifact admission.
-- [ ] **Verify green:** Repeat focused tests and run Task 9's integration
+- [x] **Verify green:** Repeat focused tests and run Task 9's integration
   command with `-run ClientDisconnect`; require PASS, including forced shutdown.
-- [ ] **Commit:** `fix: complete checked artifact caching after disconnect`.
+- [x] **Commit:** `fix: complete checked artifact caching after disconnect`.
 
 ### Task 4: Share metadata policy decisions and record age holds
 

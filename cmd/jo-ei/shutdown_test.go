@@ -3,8 +3,10 @@ package main
 import (
 	"bytes"
 	"context"
+	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime/pprof"
@@ -22,6 +24,56 @@ import (
 	"github.com/ggwpLab/Jo-ei/internal/storage"
 	"github.com/ggwpLab/Jo-ei/internal/telemetry"
 )
+
+func TestRunProxy_ShutdownCancelsDisconnectedDownload(t *testing.T) {
+	enableLogs(t)
+	started, canceled := make(chan struct{}), make(chan struct{})
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/pypi/") {
+			_, _ = io.WriteString(w, `{"urls":[{"filename":"pkg-1.0.0-py3-none-any.whl","upload_time_iso_8601":"2020-01-01T00:00:00Z"}]}`)
+			return
+		}
+		w.Header().Set("Content-Length", "100")
+		_, _ = io.WriteString(w, "partial")
+		w.(http.Flusher).Flush()
+		close(started)
+		<-r.Context().Done()
+		close(canceled)
+	}))
+	defer up.Close()
+	addr := freeAddr(t)
+	path := writeTestConfig(t, addr, "")
+	body, err := os.ReadFile(path)
+	require.NoError(t, err)
+	text := strings.Replace(string(body), "https://pypi.org/simple", up.URL, 1)
+	text = strings.Replace(text, "  listen: \""+addr+"\"\n", "  listen: \""+addr+"\"\n  shutdown_timeout_seconds: 1\n", 1)
+	require.NoError(t, os.WriteFile(path, []byte(text), 0600))
+	stop := startRun(t, path)
+	status, _ := get(t, "http://"+addr+"/health")
+	require.Equal(t, http.StatusOK, status)
+	conn, err := net.Dial("tcp", addr)
+	require.NoError(t, err)
+	defer conn.Close()
+	_, err = io.WriteString(conn, "GET /pypi/packages/pkg-1.0.0-py3-none-any.whl HTTP/1.1\r\nHost: proxy\r\n\r\n")
+	require.NoError(t, err)
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("download did not start")
+	}
+	require.NoError(t, conn.Close())
+	// An unfinished download consumes the grace budget, then cancellation must
+	// join its worker before run closes the cache and telemetry dependencies.
+	err = stop()
+	if err != nil {
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+	}
+	select {
+	case <-canceled:
+	case <-time.After(time.Second):
+		t.Fatal("upstream work survived service shutdown")
+	}
+}
 
 func TestShutdown_HealthyDrainsBothWriters(t *testing.T) {
 	db, err := storage.Open(filepath.Join(t.TempDir(), "state.db"))

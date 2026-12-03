@@ -1,0 +1,136 @@
+package proxy_test
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/rs/zerolog"
+	"github.com/stretchr/testify/require"
+
+	"github.com/ggwpLab/Jo-ei/internal/config"
+	"github.com/ggwpLab/Jo-ei/internal/gate"
+	"github.com/ggwpLab/Jo-ei/internal/proxy"
+	"github.com/ggwpLab/Jo-ei/internal/proxy/adapters"
+	"github.com/ggwpLab/Jo-ei/internal/supplychain"
+)
+
+type disconnectAV struct {
+	started chan struct{}
+	release <-chan struct{}
+	result  gate.AVResult
+	err     error
+	calls   atomic.Int32
+}
+
+func (s *disconnectAV) Scan(ctx context.Context, _ string) (*gate.AVResult, error) {
+	s.calls.Add(1)
+	if s.started != nil {
+		close(s.started)
+		select {
+		case <-s.release:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return &s.result, s.err
+}
+
+func TestClientDisconnect_FinishesArtifactWork(t *testing.T) {
+	for _, stage := range []string{"download", "scan"} {
+		for _, outcome := range []string{"clean", "malware", "incomplete", "scanner_error", "partial"} {
+			t.Run(stage+"/"+outcome, func(t *testing.T) {
+				started, release, completed := make(chan struct{}), make(chan struct{}), make(chan struct{}, 2)
+				var downloads atomic.Int32
+				up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if strings.HasPrefix(r.URL.Path, "/pypi/") {
+						_, _ = io.WriteString(w, `{"urls":[{"filename":"pkg-1.0.0-py3-none-any.whl","upload_time_iso_8601":"2020-01-01T00:00:00Z"}]}`)
+						return
+					}
+					downloads.Add(1)
+					w.Header().Set("Content-Length", "11")
+					_, _ = io.WriteString(w, "wheel-")
+					w.(http.Flusher).Flush()
+					if stage == "download" {
+						close(started)
+						<-release
+					}
+					if outcome != "partial" {
+						_, _ = io.WriteString(w, "bytes")
+					}
+				}))
+				defer up.Close()
+				av := &disconnectAV{result: gate.AVResult{Clean: outcome != "malware", Incomplete: outcome == "incomplete"}}
+				if outcome == "scanner_error" {
+					av.err = errors.New("scanner unavailable")
+				}
+				if stage == "scan" && outcome != "partial" {
+					av.started, av.release = started, release
+				}
+				if stage == "scan" && outcome == "partial" {
+					close(started)
+				}
+				fc := newFakeCache()
+				temp := t.TempDir()
+				h := proxy.NewHandler(proxy.HandlerConfig{Adapter: adapters.NewPyPIAdapter([]string{up.URL}), Filter: supplychain.NewFilter(config.SupplyChainConfig{Mode: "enforce", MinAgeHours: 24}, nil), Cache: fc, Logger: zerolog.Nop(), AVScanner: av, TempDir: temp})
+				incoming := make(chan context.Context, 2)
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					incoming <- r.Context()
+					h.ServeHTTP(w, r)
+					completed <- struct{}{}
+				}))
+				defer srv.Close()
+				conn, err := net.Dial("tcp", strings.TrimPrefix(srv.URL, "http://"))
+				require.NoError(t, err)
+				defer conn.Close()
+				_, err = io.WriteString(conn, "GET /packages/pkg-1.0.0-py3-none-any.whl HTTP/1.1\r\nHost: proxy\r\n\r\n")
+				require.NoError(t, err)
+				ctx := <-incoming
+				select {
+				case <-started:
+				case <-time.After(5 * time.Second):
+					t.Fatal("work did not start")
+				}
+				require.NoError(t, conn.Close())
+				select {
+				case <-ctx.Done():
+				case <-time.After(5 * time.Second):
+					t.Fatal("client context did not cancel")
+				}
+				close(release)
+				select {
+				case <-completed:
+				case <-time.After(5 * time.Second):
+					t.Fatal("artifact work did not finish")
+				}
+				ref := &gate.PackageRef{Ecosystem: "pypi", Name: "pkg", Version: "1.0.0", Classifier: "pkg-1.0.0-py3-none-any.whl"}
+				entry, found := fc.Get(ref)
+				require.Equal(t, outcome == "clean", found)
+				if found {
+					defer fc.Invalidate(ref)
+					body, err := os.ReadFile(entry.ArtifactPath)
+					require.NoError(t, err)
+					require.Equal(t, "wheel-bytes", string(body))
+					require.True(t, entry.ScanClean)
+					resp, err := http.Get(srv.URL + "/packages/pkg-1.0.0-py3-none-any.whl")
+					require.NoError(t, err)
+					defer resp.Body.Close()
+					require.Equal(t, "HIT", resp.Header.Get("X-Joei-Cache"))
+					require.Equal(t, int32(1), downloads.Load())
+					require.Equal(t, int32(1), av.calls.Load())
+				}
+				files, err := os.ReadDir(temp)
+				require.NoError(t, err)
+				require.Empty(t, files)
+			})
+		}
+	}
+}
