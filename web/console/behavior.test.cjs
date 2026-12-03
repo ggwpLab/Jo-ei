@@ -18,7 +18,8 @@ function loadConsole(...pages) {
     document: { addEventListener() {}, getElementById() {} },
     // Collect JSX children so assertions see the text emitted by the drawer.
     React: {
-      createElement: (_type, props, ...children) => Object.assign(children, { props: props || {} }),
+      createElement: (type, props, ...children) => type && type.name === "PackageDetails"
+        ? type(props) : Object.assign(children, { props: props || {} }),
       useState: (initial) => [initial], useEffect() {},
     },
     ReactDOM: { createRoot: () => ({ render() {} }) },

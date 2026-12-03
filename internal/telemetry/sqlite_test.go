@@ -68,6 +68,29 @@ func TestSQLiteRepo_CVSSPresenceRoundTrip(t *testing.T) {
 	require.Nil(t, events[0].CVEs[2].CVSS())
 }
 
+func TestSQLiteRepo_LatestUsesExactCoordinates(t *testing.T) {
+	repo := newRepo(t)
+	now := time.Now()
+	ref := gate.PackageRef{Ecosystem: "npm", Name: "pkg%_'", Version: "1"}
+	for _, ev := range []gate.Event{
+		{RequestID: "older", Time: now, Ecosystem: "npm", Package: ref.Name, Version: "1", Verdict: "BLOCK"},
+		{RequestID: "tie-winner", Time: now, Ecosystem: "npm", Package: ref.Name, Version: "1", Verdict: "PASS"},
+		{RequestID: "different-version", Time: now.Add(time.Hour), Ecosystem: "npm", Package: ref.Name, Version: "10"},
+		{RequestID: "different-package", Time: now.Add(time.Hour), Ecosystem: "npm", Package: "pkg-anything", Version: "1"},
+		{RequestID: "different-ecosystem", Time: now.Add(time.Hour), Ecosystem: "pypi", Package: ref.Name, Version: "1"},
+	} {
+		recordEvent(t, repo, ev)
+	}
+	ev, found, err := repo.Latest(t.Context(), ref)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, "tie-winner", ev.RequestID)
+	ref.Name = "missing"
+	_, found, err = repo.Latest(t.Context(), ref)
+	require.NoError(t, err)
+	require.False(t, found)
+}
+
 func TestSQLiteRepo_RecordBatchAccumulatesCountersAndDaily(t *testing.T) {
 	repo := newRepo(t)
 	today := time.Now().UTC()

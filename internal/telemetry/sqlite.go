@@ -66,6 +66,8 @@ CREATE TABLE IF NOT EXISTS async_write_state (
 	component TEXT PRIMARY KEY,
 	last_batch_token TEXT NOT NULL
 );
+`, `
+CREATE INDEX IF NOT EXISTS idx_events_package_latest ON events(ecosystem, package, version, ts DESC, id DESC);
 `}
 
 const defaultEventRetentionDays = 30
@@ -359,6 +361,22 @@ func (r *sqliteRepo) Page(ctx context.Context, verdict, text string, cursor Curs
 		next = Cursor{}
 	}
 	return out, next, nil
+}
+
+func (r *sqliteRepo) Latest(ctx context.Context, ref gate.PackageRef) (gate.Event, bool, error) {
+	var detail string
+	err := r.db.QueryRowContext(ctx, `SELECT detail_json FROM events WHERE ecosystem=? AND package=? AND version=? ORDER BY ts DESC, id DESC LIMIT 1`, ref.Ecosystem, ref.Name, ref.Version).Scan(&detail)
+	if errors.Is(err, sql.ErrNoRows) {
+		return gate.Event{}, false, nil
+	}
+	if err != nil {
+		return gate.Event{}, false, err
+	}
+	var ev gate.Event
+	if err := json.Unmarshal([]byte(detail), &ev); err != nil {
+		return gate.Event{}, false, err
+	}
+	return ev, true, nil
 }
 
 func (r *sqliteRepo) Quarantine(ctx context.Context, now time.Time) ([]gate.Event, error) {

@@ -141,6 +141,11 @@ func (s *Store) Page(ctx context.Context, verdict, text string, cursor Cursor, l
 	return evs, next
 }
 
+// Latest preserves read failures so public lookup can distinguish them from absence.
+func (s *Store) Latest(ctx context.Context, ref gate.PackageRef) (gate.Event, bool, error) {
+	return s.repo.Latest(ctx, ref)
+}
+
 // Quarantine returns the active supply-chain holds. A read error logs and
 // yields nil.
 func (s *Store) Quarantine(ctx context.Context, now time.Time) []gate.Event {
