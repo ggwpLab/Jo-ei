@@ -1,6 +1,6 @@
 # Proxy, metadata, and UI refinements
 
-Date: 2026-12-03. Status: approved by the owner; implementation has not started.
+Date: 2026-12-03. Status: approved and implemented; final verification and independent review in progress.
 
 ## Intent and agreed decisions
 

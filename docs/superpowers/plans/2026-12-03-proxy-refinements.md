@@ -158,23 +158,23 @@ the earliest overall transition from individual file deadlines before that
 aggregation, so a file that matures earlier can reappear while another file
 of its version is still held. Events are constructed after filtering succeeds.
 
-- [ ] **Write regressions:** Metadata tests assert young-version events have
+- [x] **Write regressions:** Metadata tests assert young-version events have
   `Verdict == "BLOCK"`, `Gate == "supply"`, `Source == "metadata"`, correct dates,
   and unique request ids. Assert one per version, maximum file deadline,
   all-rejected holds, and no holds for allowlist, denylist, off, dry_run, or a
   malformed document. Commit telemetry before checking Quarantine. Runtime
   tests assert a failed persistent update leaves revision/decisions unchanged.
-- [ ] **Verify red:**
+- [x] **Verify red:**
   `docker run --rm --mount type=bind,source=.,target=/src -v joei-gomod:/go/pkg/mod -v joei-gocache:/root/.cache/go-build -w /src -e GOTOOLCHAIN=local golang:1.26.11 go test ./internal/proxy ./internal/policy ./internal/telemetry ./internal/console -race`.
-- [ ] **Implement:** Adapt existing npm VersionDecider to the collector without
+- [x] **Implement:** Adapt existing npm VersionDecider to the collector without
   changing the npm adapter's public interface. Evaluate only denylist and
   age rules; a missing date never implies a clean scan. Pass source through
   committed event JSON and console normalization. Emit holds through the
   existing nonblocking Recorder after a successful response build. Task 6 moves
   emission inside the coalesced, revision-checked ready-response build.
-- [ ] **Verify green:** Repeat focused tests and console behavior tests after
+- [x] **Verify green:** Repeat focused tests and console behavior tests after
   regeneration; require PASS and no changes to telemetry admission guarantees.
-- [ ] **Commit:** `feat: record metadata age holds with policy snapshots`.
+- [x] **Commit:** `feat: record metadata age holds with policy snapshots`.
 
 ### Task 5: Filter PyPI indexes per artifact file
 
@@ -192,7 +192,7 @@ PyPI implements it; preserve IndexRewriter compatibility. maxBytes bounds
 the supplemental decoded project document, using the existing effective index
 cap (64 MiB by default). Task 4's collector supplies the file decider.
 
-- [ ] **Write regressions:** For HTML, Simple JSON, and legacy JSON, pair an old
+- [x] **Write regressions:** For HTML, Simple JSON, and legacy JSON, pair an old
   sdist with a new wheel of the same version and another allowed release.
   Assert the old file survives, the new file is hidden, the recorded deadline
   matches the wheel, and all surviving links stay on the proxy. Assert one
@@ -201,17 +201,17 @@ cap (64 MiB by default). Task 4's collector supplies the file decider.
   supplemental lookup: no date is invented and direct download still runs its
   normal gates. Cover root listing, duplicate attributes, unsafe URLs, gzip,
   malformed/oversized main documents, all-rejected, and all policy modes.
-- [ ] **Verify red:**
+- [x] **Verify red:**
   `docker run --rm --mount type=bind,source=.,target=/src -v joei-gomod:/go/pkg/mod -v joei-gocache:/root/.cache/go-build -w /src -e GOTOOLCHAIN=local golang:1.26.11 go test ./internal/proxy/adapters ./internal/proxy -race`.
-- [ ] **Implement:** Extend the existing safe rewriter with per-file decisions;
+- [x] **Implement:** Extend the existing safe rewriter with per-file decisions;
   reuse filename parsing/normalization and date parsing. Resolve safe artifact
   links before applying policy. Read native dates first, supplement missing
   dates once per project, and preserve HTML/JSON representation and unknown
   fields. On all-rejected, retain only safely rewritten routable links, while
   keeping collected age holds. Avoid per-version network calls.
-- [ ] **Verify green:** Repeat focused tests and Task 9's integration command
+- [x] **Verify green:** Repeat focused tests and Task 9's integration command
   with `-run PyPI`; require PASS with no link-rewriting regressions.
-- [ ] **Commit:** `feat: filter young PyPI files from package metadata`.
+- [x] **Commit:** `feat: filter young PyPI files from package metadata`.
 
 ### Task 6: Cache ready npm/PyPI metadata safely
 
@@ -231,7 +231,7 @@ mutex-protected byte accounting/LRU and a singleflight.Group. Builders use an
 independent Task 3 work lease. If no snapshot provider is supplied, use the
 existing uncached path instead of caching an unversioned mutable policy.
 
-- [ ] **Write regressions:** Count upstream, parser/decider, and gzip calls:
+- [x] **Write regressions:** Count upstream, parser/decider, and gzip calls:
   warm GET and conditional GET add zero calls, while policy/TTL/BlockUntil
   changes force a rebuild. A barrier-controlled update during construction
   asserts no old body or old hold is published. Assert one build/hold set for
@@ -242,9 +242,9 @@ existing uncached path instead of caching an unversioned mutable policy.
   including gzip; oversized bypass; expired entries; synthetic ETag/304 and
   `private, no-cache` on all successful/304 metadata paths. Client revalidation
   must not suppress policy changes.
-- [ ] **Verify red:**
+- [x] **Verify red:**
   `docker run --rm --mount type=bind,source=.,target=/src -v joei-gomod:/go/pkg/mod -v joei-gocache:/root/.cache/go-build -w /src -e GOTOOLCHAIN=local golang:1.26.11 go test ./internal/proxy ./internal/policy ./cmd/jo-ei -race`.
-- [ ] **Implement:** Key the full request/representation/credential/base/registry
+- [x] **Implement:** Key the full request/representation/credential/base/registry
   identity plus snapshot revision. Coalesce fetch, filter, serialization, gzip,
   ETag, and hold emission together. Recheck revision before publication; discard
   obsolete work and rebuild using one immutable snapshot. Expire at the minimum
@@ -254,11 +254,11 @@ existing uncached path instead of caching an unversioned mutable policy.
   uncached fetch for each caller rather than sharing per-caller cookies.
   Do not leak per-caller headers through shared responses. Share existing safe read and
   response helpers instead of adding a parallel HTTP proxy stack.
-- [ ] **Verify green:** Repeat focused tests and full metadata integration
+- [x] **Verify green:** Repeat focused tests and full metadata integration
   tests; require PASS. Measure cold/warm npm/PyPI CPU, allocations, and latency
   using a Docker-only harness and fixtures kept in Codex memory; preserve raw
   results outside the checkout and report measured limits without invented gains.
-- [ ] **Commit:** `feat: cache filtered metadata with policy and age invalidation`.
+- [x] **Commit:** `feat: cache filtered metadata with policy and age invalidation`.
 
 ### Task 7: Carry real CVSS scores from sources to UI
 
@@ -276,22 +276,22 @@ In scanner, `osvScore(entries []osvSeverity) (float64, bool)` calculates the
 maximum valid base score; use a documented library with CVSS v2/v3.x/v4 support,
 verified against primary documentation before pinning its version.
 
-- [ ] **Write regressions:** Known vector fixtures assert exact published base
+- [x] **Write regressions:** Known vector fixtures assert exact published base
   scores for v2, v3.0/3.1, and v4.0. Test multiple assessments, malformed vectors,
   numeric bounds, actual 0.0, missing scores, and legacy positive-score JSON.
   Match package-specific OSV severities only to the queried package. Trivy
   vendor assessments choose the highest valid score. Assert source → persisted
   event → console JSON → rendered score, with unchanged severity/threshold.
   JS assertions require `"CVSS unavailable"` for null and `"0.0"` for known zero.
-- [ ] **Verify red:**
+- [x] **Verify red:**
   `docker run --rm --mount type=bind,source=.,target=/src -v joei-gomod:/go/pkg/mod -v joei-gocache:/root/.cache/go-build -w /src -e GOTOOLCHAIN=local golang:1.26.11 go test ./internal/gate ./internal/scanner ./internal/proxy/dockerproxy ./internal/telemetry ./internal/console -race`.
-- [ ] **Implement:** Parse OSV severity assessments and Trivy CVSS numeric
+- [x] **Implement:** Parse OSV severity assessments and Trivy CVSS numeric
   assessments, preserving the existing severity policy. Carry score presence
   through JSON and JS normalization; remove the drawer's missing-score fallback
   to 0. Do not fetch or backfill scores for old records.
-- [ ] **Verify green:** Repeat focused tests and regenerated console behavior
+- [x] **Verify green:** Repeat focused tests and regenerated console behavior
   tests; require PASS, including real zero versus unavailable.
-- [ ] **Commit:** `fix: preserve source CVSS scores and missing-score state`.
+- [x] **Commit:** `fix: preserve source CVSS scores and missing-score state`.
 
 ### Task 8: Deliver standalone anonymous package lookup
 
@@ -318,7 +318,7 @@ or `{found:false}` with HTTP 200; invalid inputs return 400, read failure return
 503 with a generic lookup_unavailable code. Use an explicit allowlisted response
 DTO with Task 7's nullable CVSS and Task 4's source. No raw gate.Event dump.
 
-- [ ] **Write regressions:** Exact lookup differentiates similar names, versions,
+- [x] **Write regressions:** Exact lookup differentiates similar names, versions,
   ecosystems, and SQL/LIKE metacharacters; equal timestamps select higher id.
   Test PyPI normalization, yarn→npm, and existing case-sensitive ecosystem
   conventions. Assert missing record returns found:false; an unrecorded 404
@@ -330,11 +330,11 @@ DTO with Task 7's nullable CVSS and Task 4's source. No raw gate.Event dump.
   timestamp/source/age/CVSS, accessible form/error/loading states, escaped
   package content, and overlapping lookups where the latest input wins.
   Fail any public-page fetch to `/api/auth/*`, `/api/policy`, or `/api/events`.
-- [ ] **Verify red:**
+- [x] **Verify red:**
   `docker run --rm --mount type=bind,source=.,target=/src -v joei-gomod:/go/pkg/mod -v joei-gocache:/root/.cache/go-build -w /src -e GOTOOLCHAIN=local golang:1.26.11 go test ./internal/telemetry ./internal/lookup ./cmd/jo-ei ./web -race`.
   Run `node --test web/console/behavior.test.cjs web/lookup/behavior.test.cjs`
   after generation once the failing public-page fixtures can load.
-- [ ] **Implement:** Add the parameterized exact query and a forward-only
+- [x] **Implement:** Add the parameterized exact query and a forward-only
   composite index `(ecosystem, package, version, ts DESC, id DESC)`. Normalize
   only according to existing adapters, require known ecosystem and nonempty
   name/version, and preserve read errors. Build a separately embedded React
@@ -348,10 +348,10 @@ DTO with Task 7's nullable CVSS and Task 4's source. No raw gate.Event dump.
   show errors/blocks and dated allowed observations with accurate explanations.
   Cancel/ignore stale browser requests. Add both bundles and both behavior
   suites to existing generation/CI checks.
-- [ ] **Verify green:** Repeat focused Go/JS commands and inspect anonymous
+- [x] **Verify green:** Repeat focused Go/JS commands and inspect anonymous
   `/lookup/` for BLOCK, ERROR, PASS/CACHE, No data, read failure, and narrow
   layout. Verify request tracing shows no authenticated console dependencies.
-- [ ] **Commit:** `feat: add public standalone package result lookup`.
+- [x] **Commit:** `feat: add public standalone package result lookup`.
 
 ### Task 9: Validate and prepare the complete change for review
 
