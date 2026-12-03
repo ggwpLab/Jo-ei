@@ -1,239 +1,280 @@
-# Доработки прокси, метаданных и консоли
+# Proxy, metadata, and UI refinements
 
-Дата: 2026-12-03. Статус: проект для согласования, реализация не начата.
+Date: 2026-12-03. Status: revised design for approval; implementation has not started.
 
-## Задача и согласованные решения
+## Intent and agreed decisions
 
-Выполнить восемь доработок из запроса владельца: убрать HTTP 404/429 из
-ERROR-событий, исправить анимацию ERROR, завершать проверки после отключения
-клиента, фильтровать молодые файлы PyPI, отражать фильтрацию в карантине,
-кешировать метаданные, показывать настоящий CVSS и добавить поиск результата
-проверки пакета.
+Implement the owner's eight requested refinements: exclude HTTP 404/429 from
+ERROR events, fix ERROR animation, finish checks after client disconnect,
+filter young PyPI files, reflect metadata filtering in quarantine, cache
+metadata, display real CVSS scores, and provide package-result lookup.
 
-Владелец выбрал:
+The owner selected:
 
-- Новая страница показывает **последний известный результат**, без запуска
-  сканирования или скачивания.
-- Кеш содержит **готовые отфильтрованные ответы** и сбрасывается при изменении
-  политики.
+- The lookup page displays the **last known result**, without starting scans
+  or downloads.
+- It is a **standalone public page, separate from the console**, accessible
+  without authentication. Its lookup data endpoint is public as well.
+- Its main use case is troubleshooting a failed build: a package manager
+  reports that a package could not be downloaded, and the user looks up whether
+  the last recorded outcome was an error or a policy block. If no record exists,
+  the page displays **No data**. HTTP 404 remains unrecorded in the database;
+  it does not become a stored outcome for this page.
+- The metadata cache stores **ready filtered responses** and is invalidated
+  when policy changes.
 
-Остальные конкретные решения ниже — предложение Codex для согласования.
-Существующий стек Go, SQLite и React сохраняется. Работа ведётся в отдельной
-ветке; результат — PR в main с проверками по правилам проекта.
+The remaining concrete decisions below are Codex proposals for approval.
+Keep the existing Go, SQLite, and React stack. Work takes place on a feature
+branch and produces a PR into main, validated under the project's rules.
 
-## Подходы
+## Approaches
 
-1. **Кеш готовых ответов — выбран владельцем.** Убирает повторную фильтрацию,
-   сериализацию и, для gzip, сжатие. Требует учитывать политику, адрес прокси,
-   представление документа, учётные данные и срок возрастной блокировки.
-2. **Кеш исходных документов.** Уменьшает обращения к upstream, но оставляет
-   основную стоимость фильтрации на каждом запросе. Не выбран.
+1. **Cache ready responses: selected by the owner.** Avoids repeated filtering,
+   serialization, and gzip compression. Requires policy, proxy address,
+   representation, credentials, and age-hold expiry to participate in cache
+   correctness.
+2. **Cache source documents.** Reduces upstream requests but retains filtering
+   costs on every request. Not selected.
 
-Для страницы рассматривались активная проверка и поиск сохранённого результата.
-Выбран поиск: он отвечает быстро, но описывает состояние на дату наблюдения,
-а не гарантирует безопасность пакета сейчас.
+For package lookup, active checking and retrieval of recorded results were
+considered. The owner selected retrieval: it answers quickly, but describes
+an observation at its recorded time rather than guaranteeing current safety.
+The page and its data endpoint are served independently of console sessions.
 
-## Текущее поведение и границы изменений
+## Current behavior and scope
 
-- `internal/proxy/handler.go` и `dockerproxy/handler.go` сначала пишут outcome
-  в лог, затем передают его Recorder, включая 404/429.
-- `web/console/src/hero.jsx:buildFlow` останавливает только BLOCK. Для ERROR
-  место остановки уже доступно в поле gate.
-- `internal/proxy/download.go` использует контекст HTTP-запроса для метаданных,
-  CVE, скачивания и AV. Отмена запроса обрывает эти операции до кеширования.
-- PyPI `IndexRewriter` переписывает ссылки HTML, Simple JSON и legacy JSON API,
-  но не применяет возрастную политику. npm уже использует VersionDecider.
-- `internal/proxy/metadata.go` объединяет одновременные скачивания npm
-  метаданных; готовый результат для последующих запросов не хранится.
-- Quarantine читает возрастные BLOCK@supply с ещё не наступившим BlockUntil
-  из SQLite. Фильтрация метаданных таких событий сейчас не создаёт.
-- Ни OSV, ни Trivy не заполняют CVEFinding.Score; drawer подставляет 0.0.
-- Поиск в feed является поиском подстроки и не заменяет точный поиск пакета.
+- `internal/proxy/handler.go` and `dockerproxy/handler.go` log an outcome and
+  then pass it to Recorder, including HTTP 404/429.
+- `web/console/src/hero.jsx:buildFlow` stops only BLOCK events. ERROR already
+  carries the failed stage in its gate field.
+- `internal/proxy/download.go` uses the HTTP request context for metadata,
+  CVE checks, download, and AV. Request cancellation interrupts these steps
+  before caching.
+- PyPI's IndexRewriter rewrites HTML, Simple JSON, and legacy JSON API links
+  without applying age policy. npm already uses VersionDecider.
+- `internal/proxy/metadata.go` coalesces concurrent npm metadata fetches,
+  but does not retain ready responses for later requests.
+- Quarantine reads age-related BLOCK@supply events with a future BlockUntil
+  from SQLite. Metadata filtering does not currently create these events.
+- Neither OSV nor Trivy populates CVEFinding.Score; the drawer substitutes 0.0.
+- Feed search matches substrings and cannot replace exact package lookup.
+- `cmd/jo-ei/console.go` mounts the console at `/console/` and protects console
+  data under `/api/` with session middleware. The public lookup needs its own
+  routes outside that middleware and its own page entry point.
 
-Изменения затрагивают эти обработчики, адаптеры, runtime-политику, телеметрию,
-console API, компоненты консоли и связанные проверки. Посторонний backlog,
-S3/HA и рефакторинг соседних подсистем в работу не входят.
+Changes reach these handlers, adapters, runtime policy, telemetry, public
+lookup routes/page, console CVSS and animation components, and their checks.
+Unrelated backlog items, S3/HA, and neighboring refactors are outside scope.
 
-## Поведение после доработок
+## Required behavior
 
-### HTTP 404 и 429
+### HTTP 404 and 429
 
-Сохранять существующий HTTP-ответ, Retry-After и диагностические логи.
-ERROR с итоговым статусом 404 или 429 не передавать в Recorder: он не попадёт
-в SQLite, SSE, feed, Recent activity и счётчики verdict ERROR. HTTP-метрики
-продолжают учитывать реальный ответ. Правило одинаково для package и Docker
-прокси. Другие ошибки сохраняются. Исторические записи не удаляются.
+Preserve the HTTP response, Retry-After, and diagnostic logs. Do not pass an
+ERROR outcome whose final HTTP status is 404 or 429 to Recorder: it must not
+reach SQLite, SSE, the feed, Recent activity, or verdict ERROR counters.
+HTTP metrics still count the actual response. Apply the same rule to package
+and Docker proxies. Keep other errors and existing historical records.
 
-Если все upstream-запросы метаданных ответили not found, сохранять корректную
-классификацию отсутствия; не превращать её в искусственный 502 ERROR.
+When every metadata upstream reports not found, preserve that classification
+rather than turning it into an artificial HTTP 502 ERROR.
 
 ### Gate Pipeline
 
-ERROR останавливается на записанном gate и получает красную индикацию во всех
-трёх вариантах анимации. Текст сообщает об ошибке проверки; BLOCK сохраняет
-свой смысл. Если gate неизвестен, результат не показывается как успешный.
-Счётчики ошибок и блокировок остаются отдельными.
+Stop ERROR at its recorded gate and display red feedback in all three
+animation treatments. Its label describes a check error; BLOCK retains its
+existing meaning. An unknown gate must not make an unsuccessful outcome
+appear successful. Keep error and policy-block counters separate.
 
-### Завершение работы после отключения клиента
+### Finish work after client disconnect
 
-Уже принятый запрос на артефакт продолжает получение метаданных, обязательные
-проверки, скачивание и публикацию разрешённого результата в кеш независимо
-от отмены клиентского контекста. Контекст работы сохраняет request_id и другие
-значения, но его жизненным циклом управляет сервис.
+An accepted artifact request continues metadata retrieval, required checks,
+download, and publication of an allowed result to cache independently of
+client-context cancellation. Preserve request_id and other context values,
+while giving the service control over the work's lifetime.
 
-Существующие ограничения размера, idle timeout upstream, таймауты сканеров
-и лимиты транспорта сохраняются. При остановке сервиса работы получают время
-на завершение в пределах общего shutdown budget; по его истечении отменяются
-и завершаются до закрытия используемых зависимостей. Не использовать отдельно
-живущий background-контекст без связи с остановкой сервиса.
+Retain existing size limits, upstream idle timeouts, scanner timeouts, and
+transport limits. During shutdown, allow work to finish within the shared
+shutdown budget; cancel it when the budget expires and join it before closing
+its dependencies. Do not leave an independent background context detached
+from service shutdown.
 
-Разрешённый полный файл кешируется; частичный, заблокированный или не прошедший
-проверки — нет. Временные файлы удаляются при любом исходе. Отключившемуся
-клиенту результат повторно не отправляется. Следующий запрос получает кеш.
-Общий путь исправляется для package-прокси; PyPI служит основным регрессионным
-сценарием. Существующий жизненный цикл Docker не переделывается.
+Cache only complete, allowed, checked files. Never publish partial, blocked,
+or unchecked files. Remove temporary files on every outcome. Do not attempt
+to resend a result to a disconnected client. The next request receives the
+checked cached artifact. Fix the shared package-proxy path, using PyPI as the
+main regression scenario; preserve Docker's existing work lifecycle.
 
-### Фильтрация PyPI
+### PyPI filtering
 
-Применять существующие denylist, min-age, supply allowlist, off и dry_run
-к HTML Simple, JSON Simple и legacy JSON API. Сохранять обязательное
-переписывание ссылок и существующий отказ при небезопасном документе.
+Apply existing denylist, min-age, supply allowlist, off, and dry_run behavior
+to HTML Simple, JSON Simple, and the legacy JSON API. Preserve mandatory link
+rewriting and rejection of documents that cannot be made safe.
 
-Решение принимается для конкретного файла: свежий wheel старого релиза
-не наследует возраст старого sdist. Даты берутся из `upload-time` Simple JSON
-или `upload_time_iso_8601` JSON API. HTML и документы без дат дополняются одной
-ограниченной по размеру загрузкой метаданных проекта с сопоставлением файлов;
-не делать сетевой запрос для каждой версии. Если дата недоступна, не считать
-файл старым: предварительный фильтр возраста для него пропускается, а полная
-проверка остаётся обязательной при скачивании. Denylist действует и без даты.
+Decide per file: a newly uploaded wheel for an old release must not inherit
+an old sdist's age. Read dates from Simple JSON's `upload-time` or the JSON
+API's `upload_time_iso_8601`. Supplement HTML and documents missing dates with
+one size-bounded project metadata fetch and match individual files; do not
+perform a network request per version. If a date remains unavailable, do not
+assume the file is old: skip its preliminary age filter and keep the full
+check mandatory at download time. Denylist still applies without a date.
 
-Если политика запрещает все маршрутизируемые файлы, применять существующий
-принцип npm: оставить безопасно переписанные ссылки, чтобы запрос артефакта
-получил содержательную блокировку. Не оставлять исходные обходные ссылки.
-Страницы списка проектов без файлов только переписываются.
+When policy rejects all routable files, follow npm's existing principle:
+retain safely rewritten links so an artifact request receives a meaningful
+block. Never retain links that bypass the proxy. Project-list pages without
+artifact files need only link rewriting.
 
-### Карантин при фильтрации
+### Quarantine during metadata filtering
 
-Возрастной отказ, обнаруженный в npm/PyPI метаданных, создаёт BLOCK@supply
-с PublishedAt, BlockUntil, причиной и источником `metadata`. Это наблюдение
-о предварительной блокировке, без скачивания и антивирусной проверки файла.
-Для нескольких файлов одной версии сохраняется самый поздний BlockUntil;
-существующая таблица карантина продолжает группировать по ecosystem/name/version.
+An age rejection found in npm/PyPI metadata produces BLOCK@supply with
+PublishedAt, BlockUntil, a reason, and source `metadata`. This represents a
+preliminary block, without downloading or AV-scanning the artifact. For
+multiple files in one version, retain the latest BlockUntil; the existing
+quarantine view continues grouping by ecosystem/name/version.
 
-Запись производится один раз на отклонённую версию при построении результата
-для кеша; попадания в кеш не создают повторных событий. У событий уникальные
-request_id, чтобы несколько версий одного документа не конфликтовали в UI.
-Возрастные отказы учитываются и в случае all-rejected fallback. Они появляются
-в карантине после обычной асинхронной фиксации телеметрии. Потери наблюдений
-при переполнении буфера не меняют решения о доступе.
+Record each rejected version once while building the cache result; cache hits
+do not emit duplicate events. Give events unique request_id values so versions
+from one metadata document do not collide in the UI. Include age rejections
+from the all-rejected fallback. Holds become visible after normal asynchronous
+telemetry commit. Observation loss on a full buffer never changes admission.
 
-Предлагаемая граница: карантин остаётся списком временных возрастных удержаний;
-denylist сохраняет постоянную блокировку и не получает вымышленный срок снятия.
-В off/dry_run новые возрастные удержания не создаются.
+Proposed boundary: quarantine remains a list of temporary age holds. Denylist
+retains its permanent block without an invented release deadline. Do not
+create new age holds in off or dry_run mode.
 
-### Кеш готовых метаданных
+### Ready metadata cache
 
-Один ограниченный по памяти кеш для npm/PyPI в процессе. Предлагаемые значения
-по умолчанию: TTL 60 секунд и общий бюджет 256 MiB для сохранённых тел и
-заголовков. После перезапуска кеш пуст. Вытеснение по давности использования;
-слишком большая запись обслуживается обычным путём и не сохраняется.
-Отдельного постоянного кеша исходных документов не добавляется.
+Use one memory-bounded in-process cache for npm/PyPI. Proposed defaults:
+60-second TTL and a shared 256 MiB budget for retained bodies and headers.
+The cache starts empty after restart. Evict least recently used entries;
+serve an oversized entry through the ordinary path without retaining it.
+Do not add a separate persistent cache of source documents.
 
-Ключ включает реестр/upstream-конфигурацию, полный URI с query, Accept,
-отпечаток Authorization/Cookie, базовый адрес переписанных ссылок и ревизию
-политики. Секреты в ключах и логах не хранятся. Предусмотрены identity и gzip;
-стоимость обеих сохранённых форм входит в бюджет. Учитывать Vary и запреты
-кеширования upstream; не сохранять ответы с неподдерживаемой вариацией,
-no-store или ошибкой. Кеш предназначен для GET.
+The key includes registry/upstream configuration, full URI including query,
+Accept, an Authorization/Cookie fingerprint, rewritten-link base address, and
+policy revision. Never store credentials in cleartext keys or logs. Support
+identity and gzip, accounting for both retained representations in the budget.
+Respect upstream Vary and caching restrictions; do not retain errors,
+no-store responses, or responses with unsupported variation. Cache GET only.
 
-Построение готового ответа объединяется для одинаковых ключей. Попадание
-в кеш не запускает парсер, фильтрацию, gzip или upstream. Синтетический ETag
-и 304 используют выбранную актуальную запись.
+Coalesce ready-response construction for identical keys. A cache hit must not
+invoke the parser, filter, gzip, or upstream. Synthetic ETag and HTTP 304 use
+the selected current entry.
 
-Срок записи — минимум TTL, оставшегося допустимого срока upstream и ближайшего
-BlockUntil, когда видимый набор файлов должен измениться. Любое успешное
-изменение runtime-политики меняет ревизию; старый ответ и завершившаяся старая
-операция не могут заполнить кеш новой ревизии. Если ревизия изменилась во
-время построения, результат перестраивается по актуальной политике.
+An entry expires at the earliest of its TTL, remaining upstream freshness,
+and the nearest BlockUntil that changes visible files. Every successful
+runtime-policy update changes the revision. An old response or old in-flight
+operation cannot fill the new revision's cache. If policy changes during
+construction, rebuild against the current policy.
 
-Клиентские заголовки требуют повторной валидации (`private, no-cache`), чтобы
-кеш браузера или общего прокси не скрывал изменение политики. Добавляется
-корректный Vary для представлений. Это относится также к ответам 304.
+Require client revalidation with `private, no-cache` so browser/shared caches
+do not hide policy changes. Supply appropriate Vary for representations,
+including on HTTP 304 responses.
 
 ### CVSS
 
-Заполнять Score в адаптерах источников: OSV severity vector/score и числовые
-оценки CVSS в отчёте Trivy. Поддержать стандартные CVSS v2, v3.x и v4; для
-вычисления вектора использовать готовую библиотеку, если её нет в зависимостях.
-Не писать собственную реализацию стандарта ради отображения.
+Populate Score at the source adapters: OSV severity vectors/scores and numeric
+CVSS assessments in Trivy reports. Support standard CVSS v2, v3.x, and v4.
+Use an existing library for vector calculation, adding a dependency if needed;
+do not implement the scoring standard just for display.
 
-Для нескольких источников выбирать детерминированно максимальную доступную
-валидную base score. Отсутствие оценки отличать от настоящего 0.0; UI показывает
-«CVSS unavailable», если оценки нет. Старые события без оценки не пересчитывать
-через сеть. Существующую классификацию severity и порог политики не менять.
+For multiple assessments, deterministically select the highest available
+valid base score. Distinguish an unavailable score from an actual 0.0; show
+"CVSS unavailable" when absent. Do not fetch scores for historical events over
+the network. Preserve existing severity classification and policy thresholds.
 
-### Страница последнего результата
+### Standalone public package-result page
 
-Добавить пункт `Package lookup` в консоль и форму: ecosystem, имя, точная
-версия/tag/digest. Доступ — admin и operator. Серверный GET API делает точный
-параметризованный поиск последнего события по трём координатам в SQLite;
-поиск подстроки feed не используется. При одинаковом времени порядок задаёт
-id события. Учесть принятую нормализацию имён конкретной экосистемы.
+Provide a separate page, for example `/lookup/`, with a form for ecosystem,
+package name, and exact version/tag/digest. It is not a console screen and
+requires no login, console session, or admin/operator role. Its page entry
+point must work without bootstrapping console authentication or calling
+protected console APIs.
 
-Показать карточку в стиле детализации feed: PASS/CACHE — разрешён в последнем
-наблюдении, BLOCK — заблокирован с причиной, ERROR — проверка не завершена.
-Отдельно показать дату, gate, источник, CVE/CVSS, malware и возрастной hold,
-когда они доступны. Общие детали переиспользуются с drawer. Ошибка чтения
-хранилища отличается от отсутствия записи; отсутствие даёт «нет данных».
+The user arrives after a failed build or download, enters the package
+coordinates reported by the package manager, and receives the last recorded
+result with an understandable explanation of the failure.
 
-Карточка явно описывает последнее наблюдение, включая предварительный отказ
-по метаданным. Она не утверждает, что все wheel/classifier одной версии
-проверены, что отключённые сканеры отработали или что старая политика актуальна.
-Новых сетевых проверок, загрузок и изменений allowlist/denylist сам поиск
-не запускает. Учитывается существующая retention телеметрии.
+Mount a dedicated public, read-only GET endpoint alongside the page, for
+example `/lookup/api/result`, outside console session middleware. Query
+SQLite with exact, parameterized ecosystem/name/version matching, not feed
+substring search. Order equal timestamps by event id and honor each
+ecosystem's existing name normalization. Both the page and its endpoint work
+without credentials, including when console sessions are locked.
 
-## Проверки и критерии приёмки
+Render a card resembling feed details:
 
-1. Регрессии 404/429: правильный HTTP/Retry-After и лог сохранены; Recorder
-   не вызывается для package/Docker; 502/503 остаются ERROR.
-2. Проверки JS: ERROR красный и останавливается на своём gate; BLOCK/PASS/CACHE
-   сохраняют поведение во всех представлениях.
-3. Реальный разрыв HTTP-соединения во время скачивания и во время сканирования:
-   работа заканчивается, следующая загрузка идёт из проверенного кеша.
-   Отдельно — блокировка, частичный upstream, размер, таймаут и shutdown.
-4. PyPI HTML/JSON: старый и молодой файл, новый wheel старого релиза,
-   allowlist/denylist/off/dry_run, неизвестная дата, all-rejected, gzip,
-   malformed/oversized и безопасные ссылки.
-5. npm/PyPI: удержания видны в карантине после commit; несколько файлов,
-   попадания в кеш, срок снятия и уникальные события проверены.
-6. Кеш: повторный запрос не вызывает фильтр/upstream/gzip; изоляция credential,
-   адреса, Accept, URI и реестра; ETag/304; инвалидация политикой и временем;
-   гонка policy update с построением; TTL, бюджет, вытеснение и запреты upstream.
-   Сравнить холодный и прогретый путь на репрезентативных npm/PyPI документах
-   по CPU/allocations/latency; не обещать численного ускорения до измерений.
-7. CVSS: известные векторы/числовые оценки, несколько источников, отсутствующая
-   и невалидная оценка, настоящий 0.0; путь scanner → SQLite → API → карточка.
-8. Lookup: точное совпадение, отсутствие, ошибка БД, одинаковое время событий,
-   все verdict, нормализация и роли; карточка с деталями и без них.
+- PASS/CACHE: allowed in the last recorded observation.
+- BLOCK: blocked, with the recorded reason and relevant policy/CVE/malware
+  details explaining why the package could not be downloaded.
+- ERROR: the recorded processing/check error, rather than a claim that the
+  package is malicious or clean.
+- No matching record: **No data**. Explain that no result is recorded for these
+  coordinates. An unrecorded HTTP 404 leads to this state when no earlier
+  retained record exists; do not infer or display a definite 404 from missing
+  data. If an earlier record exists, show that dated observation.
 
-Go-проверки, включая бенчмарки, выполняются только в Docker с версией из go.mod
-и существующими томами joei-gomod/joei-gocache. Итог: полные unit и integration
-с -race, build, golangci-lint, JS behavior tests и регенерация app.bundle.js.
-Окружение и результаты измерений хранятся вне репозитория в памяти Codex.
+Show the observation time, gate, source, CVE/CVSS, malware information, and
+age-hold details when present. Distinguish a storage/read failure from No data.
+Reuse presentation code/styles from the feed drawer where practical, while
+keeping a separate page entry point. The public page has no policy-editing,
+allowlist, or denylist controls. Return only package-diagnostic fields;
+console settings, credentials, internal file paths, and raw database errors
+are not part of the public response. Existing console APIs remain protected.
 
-## Источники форматов
+The card explicitly describes the last observation, including preliminary
+metadata blocks. It must not imply that every wheel/classifier was checked,
+that disabled scanners ran, or that an old policy is current. The lookup
+starts no network checks or downloads and changes no policy or recorded
+outcome. Existing telemetry retention and asynchronous visibility still apply.
+HTTP 404 is not persisted to support this page.
+
+## Verification and acceptance
+
+1. HTTP 404/429 regressions: preserve HTTP status, Retry-After, and logs;
+   do not call Recorder for package/Docker outcomes; retain HTTP 502/503 ERROR.
+2. JS checks: ERROR turns red and stops at its gate; preserve BLOCK/PASS/CACHE
+   behavior across animation treatments.
+3. Real HTTP disconnects during download and scanning: work finishes and the
+   next request uses checked cache. Also cover blocks, partial upstream data,
+   size limits, timeouts, and shutdown.
+4. PyPI HTML/JSON: old and young files, new wheels of old releases,
+   allowlist/denylist/off/dry_run, unknown dates, all-rejected, gzip,
+   malformed/oversized documents, and safe links.
+5. npm/PyPI holds appear in quarantine after commit; cover multiple files,
+   cache hits, expiry, and unique events.
+6. Cache: repeated requests invoke no filter/upstream/gzip; credential,
+   address, Accept, URI, and registry isolation; ETag/304; policy/time
+   invalidation; policy-update races; TTL, budget, eviction, and upstream
+   restrictions. Compare cold/warm paths on representative npm/PyPI documents
+   for CPU, allocations, and latency; promise no numerical gain before measuring.
+7. CVSS: known vectors/numeric scores, multiple assessments, absent/invalid
+   scores, actual 0.0, and scanner → SQLite → API → card propagation.
+8. Public lookup: anonymous access to the page and its GET endpoint through
+   the real root handler, including locked console sessions; exact matching,
+   normalization, equal timestamps, every verdict, No data, read failures,
+   and cards with/without details. An unrecorded 404 yields No data without
+   inserting an event. Verify that console APIs remain protected and public
+   responses expose only package-diagnostic fields.
+
+Run all Go checks, including benchmarks, in Docker using the toolchain from
+go.mod and existing joei-gomod/joei-gocache volumes. Final validation includes
+full unit and integration suites with -race, build, golangci-lint, JS behavior
+tests, and regenerated app.bundle.js plus any new public-page bundle.
+Store environment/measurement artifacts outside the repository in Codex memory.
+
+## Format references
 
 - [Simple repository API](https://packaging.python.org/en/latest/specifications/simple-repository-api/)
-  — upload-time относится к файлу и является необязательным.
+  defines optional per-file upload-time.
 - [PyPI JSON API](https://docs.pypi.org/api/json/)
-  — даты файлов upload_time_iso_8601 и список releases.
+  provides upload_time_iso_8601 and release file lists.
 - [OSV schema](https://ossf.github.io/osv-schema/)
-  — severity может содержать CVSS-вектор, включая CVSS_V4.
+  defines severity vectors, including CVSS_V4.
 
-## Что остаётся исполнителю
+## Left to the implementer
 
-Точные имена вспомогательных типов/API-пути, библиотека CVSS после проверки
-совместимости, размер отдельных функций, расположение проверок и визуальные
-детали в рамках существующей дизайн-системы. Перед реализацией составляется
-пошаговый план. Этот документ не подтверждает воспроизведение проблем тестами
-или завершение работ.
+Exact helper names, public route names, the CVSS library after compatibility
+checks, function boundaries, test placement, and visual details within the
+existing design system. A step-by-step plan follows design approval. This
+document does not claim that issues have been reproduced in tests or fixed.
