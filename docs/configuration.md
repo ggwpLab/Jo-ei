@@ -335,6 +335,22 @@ console overview.
 | `local.max_size_gb` | — | Size cap; least-recently-used entries are evicted. |
 | `local.stale_after_days` | `30` | Entries idle this long are stale: shown as reclaimable in the console and deleted by its Clean up button (`POST /api/cache/cleanup`). |
 
+### `cache.metadata`
+
+Shared in-memory LRU cache for ready filtered npm/PyPI responses. The configured
+TTL is an upper bound: policy updates, age transitions and upstream freshness
+restrictions can expire a response sooner. Settings apply at startup.
+
+| Key | Default | Description |
+|---|---|---|
+| `ttl_seconds` | `60` | Maximum response lifetime in seconds. `0` disables retention. |
+| `max_size_mb` | `256` | Total retained size in MiB, including identity/gzip bodies and headers. `0` disables retention. |
+
+Negative or overflowing values are rejected. Disabling retention preserves
+filtering, policy snapshots and preliminary quarantine observations.
+Environment overrides: `JOEI_CACHE_METADATA_TTL_SECONDS` and
+`JOEI_CACHE_METADATA_MAX_SIZE_MB`.
+
 ### `cache.revalidation`
 
 Lazy per-gate re-validation. A cache hit whose CVE or malware check is older

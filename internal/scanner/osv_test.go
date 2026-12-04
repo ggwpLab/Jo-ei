@@ -58,6 +58,30 @@ func TestOSVScanner_CleanPackage(t *testing.T) {
 	assert.Empty(t, result.Findings)
 }
 
+func TestOSVScanner_CVSSScore(t *testing.T) {
+	srv := newMockOSV(t, map[string]string{"PyPI/pkg@1": `{"vulns":[{"id":"CVE-2026-1234","database_specific":{"severity":"HIGH"},"severity":[{"type":"CVSS_V3","score":"CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"}]}]}`})
+	defer srv.Close()
+	sc := scanner.NewOSVScanner(srv.URL, time.Minute)
+	defer sc.Close()
+	result, err := sc.Scan(context.Background(), &gate.PackageRef{Ecosystem: "pypi", Name: "pkg", Version: "1"})
+	require.NoError(t, err)
+	require.Len(t, result.Findings, 1)
+	require.Equal(t, 9.8, result.Findings[0].Score)
+	require.Equal(t, gate.SeverityHigh, result.Findings[0].Severity)
+}
+
+func TestOSVScanner_PackageSpecificCVSS(t *testing.T) {
+	srv := newMockOSV(t, map[string]string{"PyPI/pkg@1": `{"vulns":[{"id":"CVE-2026-1234","severity":[{"type":"CVSS_V3","score":"7.5"}],"affected":[{"package":{"ecosystem":"PyPI","name":"other"},"severity":[{"type":"CVSS_V3","score":"10"}]},{"package":{"ecosystem":"PyPI","name":"pkg"},"severity":[{"type":"CVSS_V3","score":"8.8"}]}]}]}`})
+	defer srv.Close()
+	sc := scanner.NewOSVScanner(srv.URL, time.Minute)
+	defer sc.Close()
+	result, err := sc.Scan(context.Background(), &gate.PackageRef{Ecosystem: "pypi", Name: "pkg", Version: "1"})
+	require.NoError(t, err)
+	require.Len(t, result.Findings, 1)
+	require.True(t, result.Findings[0].ScoreKnown)
+	require.Equal(t, 8.8, result.Findings[0].Score)
+}
+
 func TestOSVScanner_CriticalCVE(t *testing.T) {
 	srv := newMockOSV(t, map[string]string{
 		"PyPI/requests@2.28.0": `{

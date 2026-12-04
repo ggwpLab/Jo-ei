@@ -350,8 +350,8 @@ func TestHandlerManifestUnknownReturns404(t *testing.T) {
 	if !strings.Contains(w.Body.String(), "MANIFEST_UNKNOWN") {
 		t.Errorf("body = %s, want MANIFEST_UNKNOWN error code", w.Body.String())
 	}
-	if len(rec.events) != 1 || rec.events[0].HTTPStatus != http.StatusNotFound || rec.events[0].Reason != "manifest_not_found" {
-		t.Errorf("events = %+v, want one 404 manifest_not_found event", rec.events)
+	if len(rec.events) != 0 {
+		t.Errorf("events = %+v, want no recorded 404 outcome", rec.events)
 	}
 }
 
@@ -387,8 +387,8 @@ func TestHandlerManifestNotFoundPlusThrottledReturns429(t *testing.T) {
 	if got := w.Header().Get("Retry-After"); got != "20" && got != "21" {
 		t.Errorf("Retry-After = %q, want ~20", got)
 	}
-	if len(rec.events) != 1 || rec.events[0].HTTPStatus != http.StatusTooManyRequests || rec.events[0].Reason != "upstream_throttled" {
-		t.Errorf("events = %+v, want one 429 upstream_throttled event", rec.events)
+	if len(rec.events) != 0 {
+		t.Errorf("events = %+v, want no recorded 429 outcome", rec.events)
 	}
 }
 
@@ -571,4 +571,22 @@ func TestHandlerSlowGateRecordsBackgroundError(t *testing.T) {
 	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/"+repo+"/manifests/"+ref, nil))
 
 	rec.waitFor(t, func(e gate.Event) bool { return e.Verdict == gate.VerdictError && e.Reason == "gate_error" })
+}
+
+func TestHandlerBlockedMultiArchPreservesRequestedDigest(t *testing.T) {
+	srvURL, repo, tag, digest := newMultiArchServer(t)
+	rec := &recspy{}
+	h := New(HandlerDeps{Upstreams: []string{srvURL}, Scanner: stubScanner{findings: []gate.CVEFinding{{ID: "CVE-1", Severity: gate.SeverityHigh}}}, AV: stubAV{}, Filter: allowFilter{}, Policy: findingPolicy{}, Cache: newFakeCache(), Recorder: rec, Logger: zerolog.Nop()})
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/"+repo+"/manifests/"+tag, nil))
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", "/"+repo+"/manifests/"+digest, nil))
+	if w.Code != 403 || len(rec.events) != 1 {
+		t.Fatalf("status=%d events=%+v", w.Code, rec.events)
+	}
+	blob, _ := json.Marshal(rec.events[0])
+	var fields map[string]any
+	_ = json.Unmarshal(blob, &fields)
+	if fields["RequestedVersion"] != digest || fields["Version"] != tag {
+		t.Fatalf("lost requested reference: %s", blob)
+	}
 }

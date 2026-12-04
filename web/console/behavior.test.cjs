@@ -18,7 +18,8 @@ function loadConsole(...pages) {
     document: { addEventListener() {}, getElementById() {} },
     // Collect JSX children so assertions see the text emitted by the drawer.
     React: {
-      createElement: (_type, _props, ...children) => children,
+      createElement: (type, props, ...children) => type && type.name === "PackageDetails"
+        ? type(props) : Object.assign(children, { props: props || {} }),
       useState: (initial) => [initial], useEffect() {},
     },
     ReactDOM: { createRoot: () => ({ render() {} }) },
@@ -53,5 +54,51 @@ test("blocked events without blocked_by use the recorded reason and gate", () =>
     const text = ui.ThreatDrawer({ r }).flat(Infinity);
     assert.ok(text.includes(label), label);
     assert.ok(text.includes("Cache"));
+  }
+});
+
+test("pipeline stops errors at the stage that failed", () => {
+  const ui = loadConsole();
+  for (const [gate, index] of [["cache", 0], ["supply", 1], ["cve", 2], ["malware", 3], ["image_scan", 3], ["future_gate", 0]]) {
+    ui.JOEI.requests = [{ verdict: "ERROR", gate, eco: "pypi", pkg: "example" }];
+    const [item] = ui.buildFlow();
+    assert.equal(item.block, index, gate);
+    assert.equal(item.verdict, "ERROR");
+  }
+});
+
+test("pipeline retains success and policy-block behavior", () => {
+  const ui = loadConsole();
+  ui.JOEI.requests = [
+    { verdict: "PASS", eco: "pypi", pkg: "allowed" },
+    { verdict: "CACHE", eco: "npm", pkg: "cached" },
+    { verdict: "BLOCK", blocked_by: ["cve"], gate: "cve", eco: "pypi", pkg: "blocked" },
+  ];
+  assert.deepEqual(Array.from(ui.buildFlow(), (item) => item.block), [null, null, 2]);
+});
+
+test("CVE cards distinguish an unavailable score from a real zero", () => {
+  const ui = loadConsole();
+  for (const [cvss, expected] of [[null,"CVSS unavailable"],[undefined,"CVSS unavailable"],[0,"0.0"],[9.8,"9.8"]]) {
+    const r = { ts:new Date(), gate:"cve", blocked_by:["cve"], cves:[{id:"CVE-2026-1",severity:"HIGH",cvss,summary:"finding"}] };
+    const text=ui.ThreatDrawer({r}).flat(Infinity);
+    assert.ok(text.includes(expected), `score ${cvss} should render ${expected}`);
+  }
+});
+
+test("metadata holds preserve their source while legacy events remain artifacts", async () => {
+  const ui = loadConsole({ requests: [{ source: "metadata" }, {}] });
+  const { rows } = await ui.JOEI.pageRequests({});
+  assert.deepEqual(Array.from(rows, (row) => row.source), ["metadata", "artifact"]);
+});
+
+test("pipeline shows an error label and red gate in every treatment", () => {
+  const ui = loadConsole();
+  const flow = { idle: false, tokenState: "rejected", cur: { pkg: "broken", eco: "pypi", block: 2, verdict: "ERROR" }, glow: ["idle", "idle", "block", "idle"], leftPct: 62.5 };
+  assert.match(ui.gateFlowLabel(flow, ui.JOEI.gateStats), /error/i);
+  assert.doesNotMatch(ui.gateFlowLabel(flow, ui.JOEI.gateStats), /purified|served|rejected/i);
+  const classes = (node) => [node?.props?.className, ...(Array.isArray(node) ? node.flatMap(classes) : [])].filter(Boolean);
+  for (const [component, redClass] of [[ui.Procession, "gate block"], [ui.Lanterns, "lantern block"], [ui.InkScroll, "ink-node block"]]) {
+    assert.ok(classes(component({ flow, stats: ui.JOEI.gateStats })).includes(redClass), redClass);
   }
 });

@@ -12,6 +12,7 @@ import (
 	"path"
 	"regexp"
 	"strings"
+	"time"
 
 	"golang.org/x/net/html"
 
@@ -35,7 +36,12 @@ func (a *PyPIAdapter) IsIndexRequest(r *http.Request) bool {
 // proxy might parse differently from pip or uv — is removed: the safe failure
 // is a file the client cannot see, never one it fetches around the proxy.
 func (a *PyPIAdapter) RewriteIndex(doc []byte, contentType, requestPath string) (gate.IndexRewrite, error) {
+	return a.rewriteIndex(doc, contentType, requestPath, nil, nil)
+}
+
+func (a *PyPIAdapter) rewriteIndex(doc []byte, contentType, requestPath string, dates map[string]time.Time, decide gate.ArtifactDecider) (gate.IndexRewrite, error) {
 	rw := &linkRewriter{
+		dates: dates, decide: decide,
 		prefix: strings.Repeat("../", dirDepth(requestPath)),
 		base:   &url.URL{Scheme: "http", Host: proxyHost, Path: requestPath},
 	}
@@ -55,6 +61,9 @@ func (a *PyPIAdapter) RewriteIndex(doc []byte, contentType, requestPath string) 
 	}
 	if err != nil {
 		return gate.IndexRewrite{}, err
+	}
+	if decide != nil && rw.evaluated > 0 && rw.allowed == 0 {
+		return a.RewriteIndex(doc, contentType, requestPath)
 	}
 	return gate.IndexRewrite{Body: body, Rewritten: rw.rewritten, Dropped: rw.dropped}, nil
 }
@@ -112,10 +121,13 @@ func dirDepth(requestPath string) int {
 
 // linkRewriter maps links for one document and tallies the outcome.
 type linkRewriter struct {
-	prefix    string   // "../" steps back to the registry root
-	base      *url.URL // the document's own URL, for resolving relative links
-	rewritten int
-	dropped   []string
+	dates              map[string]time.Time
+	decide             gate.ArtifactDecider
+	evaluated, allowed int
+	prefix             string   // "../" steps back to the registry root
+	base               *url.URL // the document's own URL, for resolving relative links
+	rewritten          int
+	dropped            []string
 }
 
 // normalizeLink applies the clean-up URL parsers do before parsing (urllib and
@@ -134,6 +146,17 @@ func (l *linkRewriter) mapLink(raw string) (string, bool) {
 	if !ok {
 		l.dropped = append(l.dropped, raw)
 		return "", false
+	}
+	if l.decide != nil {
+		u, _ := url.Parse(normalizeLink(raw))
+		filename := path.Base(u.Path)
+		if name, version, parsed := parsePyPIFilename(filename); parsed {
+			l.evaluated++
+			if !l.decide(&gate.PackageRef{Ecosystem: "pypi", Name: name, Version: version, Classifier: filename}, l.dates[filename]) {
+				return "", false
+			}
+			l.allowed++
+		}
 	}
 	if mapped != raw {
 		l.rewritten++

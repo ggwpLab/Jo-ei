@@ -97,58 +97,7 @@ function ThreatDrawer({ r, onClose, onAllowlist, onDenylist }) {
             <dt>timestamp</dt><dd>{r.ts.toISOString()}</dd>
           </dl>
 
-          {/* CVE list */}
-          {r.cves && (
-            <>
-              <div className="label-h">Vulnerabilities · blocking ≥ {JOEI.policy.cve_block_on}</div>
-              <div className="col" style={{ gap: 10 }}>
-                {r.cves.map((c) => (
-                  <div className="cve-card" key={c.id}>
-                    <div className="cve-top">
-                      <span className={`sev ${c.severity}`}>{c.severity}</span>
-                      <span className="cve-id">{c.id}</span>
-                      <span className="right mono muted" style={{ fontSize: 11.5 }}>CVSS {(c.cvss || 0).toFixed(1)}</span>
-                    </div>
-                    <div className="cve-sum">{c.summary}</div>
-                    <a className="cve-link" href={`https://osv.dev/vulnerability/${c.id}`} target="_blank" rel="noreferrer">
-                      osv.dev/vulnerability/{c.id} <Icons.ext />
-                    </a>
-                  </div>
-                ))}
-              </div>
-            </>
-          )}
-
-          {/* malware */}
-          {r.malware && (
-            <>
-              <div className="label-h">Malware detection</div>
-              <div className="cve-card">
-                <div className="cve-top">
-                  <span className="sev CRITICAL">SIGNATURE</span>
-                  <span className="cve-id">{r.malware.signature}</span>
-                </div>
-                <dl className="kv" style={{ gridTemplateColumns: "100px 1fr", marginTop: 4 }}>
-                  <dt>engine</dt><dd>{r.malware.engine}</dd>
-                  <dt>action</dt><dd style={{ color: "var(--vermilion-l)" }}>{r.malware.action}</dd>
-                </dl>
-                {r.note && <div className="cve-sum" style={{ color: "var(--gold-l)" }}>⚠ {r.note}</div>}
-              </div>
-            </>
-          )}
-
-          {/* supply chain */}
-          {r.supply && (
-            <>
-              <div className="label-h">Supply-chain hold</div>
-              <div className="cve-card">
-                <div className="cve-sum">
-                  Published {r.supply.age_hours}h ago — below the <b style={{ color: "var(--washi)" }}>{r.supply.min_age_hours}h</b> minimum-age policy.
-                  Held to let the ecosystem catch malicious releases before they reach builds.
-                </div>
-              </div>
-            </>
-          )}
+          <PackageDetails event={r} cveThreshold={JOEI.policy.cve_block_on} />
 
           {/* raw verdict */}
           <div className="label-h">Verdict · structured response</div>

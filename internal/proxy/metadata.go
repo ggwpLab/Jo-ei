@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/rs/zerolog"
 
@@ -138,13 +137,18 @@ func (h *Handler) proxyMetadata(w http.ResponseWriter, r *http.Request, mref *ga
 		w.WriteHeader(fetch.status)
 		return
 	}
+	if h.metadataBuild != nil {
+		h.metadataBuild.upstream = fetch.header.Clone()
+	}
 
 	var undated int
-	filtered, err := filterer.FilterVersions(fetch.doc, mref, h.versionDecider(r.Context(), mref, &undated), linkBase)
+	decisions := newMetadataDecisions(r.Context(), h.cfg.Policy, h.cfg.Filter)
+	filtered, err := filterer.FilterVersions(fetch.doc, mref, decisions.versionDecider(mref, &undated), linkBase)
 	if err != nil {
 		failMetadata(w, log.Error().Err(err))
 		return
 	}
+	h.recordMetadataHolds(r.Context(), decisions)
 	if undated > 0 {
 		// The abbreviated packument has no publish dates at all, so min-age
 		// cannot speak for it. Say so once, or "why does pnpm still get 423"
@@ -174,12 +178,7 @@ func (h *Handler) proxyMetadata(w http.ResponseWriter, r *http.Request, mref *ga
 		// Same document, same policy, same address: the copy the client
 		// already has is current.
 		w.Header().Set("ETag", tag)
-		if cc := fetch.header.Get("Cache-Control"); cc != "" {
-			w.Header().Set("Cache-Control", cc)
-		}
-		if vary := fetch.header.Get("Vary"); vary != "" {
-			w.Header().Set("Vary", vary)
-		}
+		metadataClientHeaders(w.Header(), fetch.header)
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
@@ -253,7 +252,12 @@ func (h *Handler) fetchMetadataDocument(r *http.Request, key string, limit int64
 		err   error
 	}
 	v, _, _ := h.metadataGroup.Do(key, func() (any, error) {
-		flightReq := r.Clone(context.WithoutCancel(r.Context()))
+		ctx, done, accepted := h.cfg.Work.Start(r.Context())
+		if !accepted {
+			return result{err: context.Canceled}, nil
+		}
+		defer done()
+		flightReq := r.Clone(ctx)
 		resp, atts, err := h.forwardUpstream(flightReq)
 		if resp == nil {
 			return result{atts: atts, err: err}, nil
@@ -284,33 +288,6 @@ func (h *Handler) fetchMetadataDocument(r *http.Request, key string, limit int64
 	})
 	res := v.(result)
 	return res.fetch, res.atts, res.err
-}
-
-// versionDecider builds the per-version predicate the filter asks. It mirrors
-// what the artifact gate would decide at download time, limited to the rules
-// that need no network call: the denylist and the age check. undated counts the
-// versions the document gave no publish date for, so the caller can say once
-// that the age rule had nothing to judge.
-func (h *Handler) versionDecider(ctx context.Context, mref *gate.MetadataRef, undated *int) gate.VersionDecider {
-	return func(version string, publishedAt time.Time) bool {
-		ref := &gate.PackageRef{Ecosystem: mref.Ecosystem, Name: mref.Name, Version: version}
-
-		// An empty ScanResult means "not scanned", not "clean": only the
-		// denylist verdict is trustworthy here, so no other reason may hide a
-		// version.
-		if h.cfg.Policy != nil {
-			if d := h.cfg.Policy.Evaluate(ref, &gate.ScanResult{}); !d.Allowed && d.Reason == gate.ReasonDenylisted {
-				return false
-			}
-		}
-		// Document shapes without per-version publish dates leave the age check
-		// mute; the artifact gate still applies it at download time.
-		if publishedAt.IsZero() {
-			*undated++
-			return true
-		}
-		return h.cfg.Filter.Check(ctx, ref, &gate.PackageMetadata{PublishedAt: publishedAt}).Allowed
-	}
 }
 
 // readMetadataDocument reads a decompressed metadata document, at most limit
@@ -362,6 +339,7 @@ func readMetadataDocument(resp *http.Response, limit int64) (doc []byte, rest io
 // gzip, so rewriting costs the client hop nothing.
 func writeMetadataDocument(w http.ResponseWriter, r *http.Request, header http.Header, status int, body []byte, tag string, log zerolog.Logger) {
 	copyProxyHeaders(w.Header(), header)
+	metadataClientHeaders(w.Header(), header)
 	w.Header().Del("Content-Length")
 	w.Header().Del("Content-Encoding")
 	w.Header().Del("Last-Modified")

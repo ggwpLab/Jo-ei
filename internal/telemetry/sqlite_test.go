@@ -3,6 +3,7 @@ package telemetry_test
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"testing"
@@ -35,6 +36,7 @@ func recordEvent(t *testing.T, repo telemetry.Repo, ev gate.Event) {
 func TestSQLiteRepo_RecordBatchRoundTrips(t *testing.T) {
 	repo := newRepo(t)
 	ev := gate.Event{
+		Source:    "metadata",
 		RequestID: "r1", Time: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
 		Ecosystem: "npm", Package: "left-pad", Version: "1.0.0",
 		Verdict: gate.VerdictBlock, Gate: gate.GateSupply, Reason: "package_younger_than_min_age",
@@ -48,11 +50,46 @@ func TestSQLiteRepo_RecordBatchRoundTrips(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, got, 1)
 	assert.Equal(t, "r1", got[0].RequestID)
+	assert.Equal(t, "metadata", got[0].Source)
 	assert.Equal(t, "left-pad", got[0].Package)
 	assert.Equal(t, gate.VerdictBlock, got[0].Verdict)
 	assert.Equal(t, []string{"supply_chain"}, got[0].BlockedBy)
 	assert.True(t, got[0].Time.Equal(ev.Time))
 	assert.True(t, got[0].BlockUntil.Equal(ev.BlockUntil))
+}
+
+func TestSQLiteRepo_CVSSPresenceRoundTrip(t *testing.T) {
+	repo := newRepo(t)
+	recordEvent(t, repo, gate.Event{RequestID: "scores", Time: time.Now(), CVEs: []gate.CVEFinding{{ID: "known", Score: 9.8, ScoreKnown: true}, {ID: "zero", ScoreKnown: true}, {ID: "unknown"}}})
+	events, _, err := repo.Page(t.Context(), "", "", telemetry.Cursor{}, 10)
+	require.NoError(t, err)
+	require.Len(t, events, 1)
+	require.Equal(t, 9.8, *events[0].CVEs[0].CVSS())
+	require.Equal(t, 0.0, *events[0].CVEs[1].CVSS())
+	require.Nil(t, events[0].CVEs[2].CVSS())
+}
+
+func TestSQLiteRepo_LatestUsesExactCoordinates(t *testing.T) {
+	repo := newRepo(t)
+	now := time.Now()
+	ref := gate.PackageRef{Ecosystem: "npm", Name: "pkg%_'", Version: "1"}
+	for _, ev := range []gate.Event{
+		{RequestID: "older", Time: now, Ecosystem: "npm", Package: ref.Name, Version: "1", Verdict: "BLOCK"},
+		{RequestID: "tie-winner", Time: now, Ecosystem: "npm", Package: ref.Name, Version: "1", Verdict: "PASS"},
+		{RequestID: "different-version", Time: now.Add(time.Hour), Ecosystem: "npm", Package: ref.Name, Version: "10"},
+		{RequestID: "different-package", Time: now.Add(time.Hour), Ecosystem: "npm", Package: "pkg-anything", Version: "1"},
+		{RequestID: "different-ecosystem", Time: now.Add(time.Hour), Ecosystem: "pypi", Package: ref.Name, Version: "1"},
+	} {
+		recordEvent(t, repo, ev)
+	}
+	ev, found, err := repo.Latest(t.Context(), ref)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, "tie-winner", ev.RequestID)
+	ref.Name = "missing"
+	_, found, err = repo.Latest(t.Context(), ref)
+	require.NoError(t, err)
+	require.False(t, found)
 }
 
 func TestSQLiteRepo_RecordBatchAccumulatesCountersAndDaily(t *testing.T) {
@@ -325,4 +362,22 @@ func TestSQLiteRepo_HeavyReadsHonourContext(t *testing.T) {
 	_, err = repo.DailyMetrics(ctx, 30)
 	assert.ErrorIs(t, err, context.Canceled, "DailyMetrics")
 	assert.ErrorIs(t, repo.Prune(ctx), context.Canceled, "Prune")
+}
+
+func TestSQLiteRepo_LatestDockerDigestAlias(t *testing.T) {
+	repo := newRepo(t)
+	var ev gate.Event
+	require.NoError(t, json.Unmarshal([]byte(`{"Ecosystem":"docker","Package":"library/test","Version":"3.21","RequestedVersion":"sha256:amd","Verdict":"BLOCK"}`), &ev))
+	ev.Time = time.Now()
+	recordEvent(t, repo, ev)
+	for _, version := range []string{"3.21", "sha256:amd"} {
+		got, found, err := repo.Latest(t.Context(), gate.PackageRef{Ecosystem: "docker", Name: "library/test", Version: version})
+		require.NoError(t, err)
+		require.True(t, found, version)
+		require.Equal(t, "BLOCK", got.Verdict)
+		require.Equal(t, "3.21", got.Version)
+	}
+	rows, _, err := repo.Page(t.Context(), "", "", telemetry.Cursor{}, 10)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
 }

@@ -248,6 +248,28 @@ curl -s http://localhost:8080/health
 pip install requests==2.31.0 --index-url http://localhost:8080/pypi/simple/ --trusted-host localhost
 ```
 
+## Package lookup
+
+Open [`http://localhost:8080/lookup/`](http://localhost:8080/lookup/) after a
+build reports that a package could not be downloaded. This standalone public
+page needs no login. Enter the ecosystem, package name, and exact version,
+tag, or digest to see the last recorded outcome and its date: allowed,
+blocked with a reason, or a processing error. Details include CVSS assessments,
+malware findings, and age-hold deadlines when available. Docker observations
+retain the requested digest alongside a known display tag, so either can locate
+the same result. Historical records without that digest cannot be backfilled.
+
+The page reads recorded observations without downloading or scanning a package.
+It shows **No data** when no retained observation exists. HTTP 404 responses
+are not recorded; an earlier result, if present, remains visible with its date.
+New observations normally become visible within 30 seconds. A recorded result
+describes that request's files, enabled checks, and policy at the time.
+
+The read-only public endpoint is
+`GET /lookup/api/result?ecosystem=npm&name=package&version=1.0.0`.
+It returns `{"found":false}` when no observation exists. A read failure returns
+HTTP 503 rather than being presented as missing data.
+
 ## Admin Console
 
 Jōei ships an embedded admin console — 浄衛 *The Purification Gate* — served at
@@ -389,9 +411,12 @@ database cannot be opened. Daily metrics are exposed at
 The console **Overview** renders these daily metrics as sparklines on the
 Requests, Cache-hit and Blocked KPI cards, with a 7-day / 30-day window toggle.
 
-Each proxied request records its telemetry event in one synchronous local SQLite
-transaction, so state is durable the moment it is written and survives restarts
-and crashes with no flush window. Old rows are pruned hourly in the background.
+Accepted observations are buffered and committed asynchronously to SQLite;
+the feed and lookup read committed state. Full or closed observation buffers
+drop and count incoming observations. A crash can lose the unflushed tail;
+missing observations never authorize an unchecked artifact. Old rows are pruned
+hourly. HTTP 404/429 outcomes stay in diagnostic logs and HTTP metrics, without
+ERROR events in the feed, Recent activity, or verdict counters.
 
 Retention is configurable via `database.event_retention_days` (default 30) and
 `database.daily_retention_days` (default 365).
@@ -400,7 +425,8 @@ Retention is configurable via `database.event_retention_days` (default 30) and
 
 Every package download goes through this pipeline:
 
-1. **Cache lookup** — if the artifact was previously approved and cached, it is served
+1. **Cache lookup** — the current denylist is checked first, including when CVE
+   scanning is disabled. If the artifact was previously approved and cached, it is served
    immediately with `X-Joei-Cache: HIT`. No upstream contact.
 
 2. **Supply Chain Filter** — fetches version metadata from the upstream registry and checks
@@ -423,8 +449,28 @@ Every package download goes through this pipeline:
 If any scanner is unreachable, the request is rejected (fail-closed). The proxy never serves
 an artifact that has not been approved.
 
-Index and metadata requests (e.g. `/simple/requests/` for pip) are proxied transparently
-to the upstream registry without scanning or caching.
+npm and PyPI metadata/index responses rewrite download links through Jōei and
+hide denylisted or too-young releases/files so the resolver can select an
+allowed download. PyPI uses each file's upload date, including newly uploaded
+wheels in older releases. A missing date leaves the preliminary age rule mute;
+artifact downloads still run their required gates. If all versions are rejected,
+safely rewritten links remain so the artifact gate can explain the block.
+Age rejections discovered in metadata also appear in quarantine, marked as
+preliminary metadata observations.
+
+Ready filtered npm/PyPI GET responses share a process-local LRU cache: a
+60-second TTL (`cache.metadata.ttl_seconds`) and a total 256 MiB budget
+(`cache.metadata.max_size_mb`) for retained identity/gzip bodies and headers.
+Either setting at `0` disables retention while keeping filtering and quarantine.
+Policy updates and the next age-hold expiry invalidate affected
+responses sooner. Upstream freshness restrictions, credentials, representation,
+and the proxy's public address remain isolated. Client responses require
+revalidation (`private, no-cache`); responses that forbid caching are not retained.
+Other metadata routes retain their existing proxy behavior.
+
+Accepted package downloads, checks, and allowed-artifact caching continue after
+the client disconnects. Existing transport/scanner timeouts and size limits
+still apply, and service shutdown drains or cancels that work within its budget.
 
 ### Multiple upstreams per provider
 

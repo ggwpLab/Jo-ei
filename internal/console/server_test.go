@@ -190,6 +190,25 @@ func TestRequests(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
 }
 
+func TestRequests_CVSSPresence(t *testing.T) {
+	f := newFixture(t)
+	f.store.Record(gate.Event{RequestID: "scores", Time: time.Now(), CVEs: []gate.CVEFinding{{ID: "known", Score: 9.8, ScoreKnown: true}, {ID: "zero", ScoreKnown: true}, {ID: "unknown"}}})
+	require.NoError(t, f.store.Flush(t.Context()))
+	var body struct {
+		Requests []struct {
+			CVEs []struct {
+				CVSS *float64 `json:"cvss"`
+			} `json:"cves"`
+		} `json:"requests"`
+	}
+	require.Equal(t, 200, getJSON(t, f.srv.URL+"/api/requests", &body))
+	require.Len(t, body.Requests, 1)
+	require.Len(t, body.Requests[0].CVEs, 3)
+	require.Equal(t, 9.8, *body.Requests[0].CVEs[0].CVSS)
+	require.Equal(t, 0.0, *body.Requests[0].CVEs[1].CVSS)
+	require.Nil(t, body.Requests[0].CVEs[2].CVSS)
+}
+
 func TestQuarantine(t *testing.T) {
 	f := newFixture(t)
 	f.store.Record(blockEvent("r1", time.Now().Add(6*time.Hour)))
@@ -215,6 +234,22 @@ func TestQuarantine(t *testing.T) {
 	require.Len(t, body.Quarantine, 1)
 	assert.Equal(t, "npm", body.Quarantine[0].Eco)
 	assert.Equal(t, "fresh", body.Quarantine[0].Pkg)
+}
+
+func TestQuarantine_MetadataSource(t *testing.T) {
+	f := newFixture(t)
+	ev := blockEvent("metadata-hold", time.Now().Add(time.Hour))
+	ev.Source = "metadata"
+	f.store.Record(ev)
+	require.NoError(t, f.store.Flush(t.Context()))
+	var body struct {
+		Quarantine []struct {
+			Source string `json:"source"`
+		} `json:"quarantine"`
+	}
+	require.Equal(t, 200, getJSON(t, f.srv.URL+"/api/quarantine", &body))
+	require.Len(t, body.Quarantine, 1)
+	require.Equal(t, "metadata", body.Quarantine[0].Source)
 }
 
 func TestPolicyGetAndPut(t *testing.T) {

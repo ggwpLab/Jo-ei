@@ -27,6 +27,24 @@ func TestConsoleHandlerServesIndex(t *testing.T) {
 	}
 }
 
+func TestLookupHandler_StandalonePageAndAssets(t *testing.T) {
+	h := LookupHandler()
+	for _, asset := range []string{"", "app.bundle.js", "styles.css", "theme.css", "screens.css", "vendor/react.production.min.js", "vendor/react-dom.production.min.js"} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", "/lookup/"+asset, nil))
+		if w.Code != 200 || w.Body.Len() == 0 {
+			t.Errorf("lookup asset %q: status=%d bytes=%d", asset, w.Code, w.Body.Len())
+		}
+	}
+	for _, source := range []string{"src/app.jsx", "../shared/package-details.jsx", "vendor/other.js"} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", "/lookup/"+source, nil))
+		if w.Code != 404 {
+			t.Errorf("source %q exposed with status %d", source, w.Code)
+		}
+	}
+}
+
 func TestConsoleHandlerServesAssets(t *testing.T) {
 	srv := http.NewServeMux()
 	srv.Handle("/console/", ConsoleHandler())

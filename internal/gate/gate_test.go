@@ -8,6 +8,25 @@ import (
 	"github.com/ggwpLab/Jo-ei/internal/gate"
 )
 
+func TestCVEFinding_CVSSPresence(t *testing.T) {
+	for _, tc := range []struct {
+		finding gate.CVEFinding
+		known   bool
+	}{
+		{gate.CVEFinding{}, false}, {gate.CVEFinding{Score: 0, ScoreKnown: true}, true},
+		{gate.CVEFinding{Score: 7.5}, true}, {gate.CVEFinding{Score: 11, ScoreKnown: true}, false},
+		{gate.CVEFinding{Score: -1, ScoreKnown: true}, false},
+	} {
+		got := tc.finding.CVSS()
+		if (got != nil) != tc.known {
+			t.Fatalf("finding=%+v: score=%v", tc.finding, got)
+		}
+		if got != nil && *got != tc.finding.Score {
+			t.Fatal("score changed")
+		}
+	}
+}
+
 func TestPackageRef_Key(t *testing.T) {
 	ref := gate.PackageRef{Ecosystem: "pypi", Name: "requests", Version: "2.32.0"}
 	assert.Equal(t, "pypi/requests@2.32.0", ref.Key())

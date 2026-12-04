@@ -22,6 +22,7 @@ func (c Cursor) Zero() bool { return c.ID == 0 }
 // there is no in-memory implementation. Implementations are safe for concurrent
 // use (calls serialize on a single SQLite connection).
 type Repo interface {
+	Latest(context.Context, gate.PackageRef) (gate.Event, bool, error)
 	// RecordBatch atomically applies a batch and its retry receipt. Only the
 	// latest unresolved token may be replayed; tokens must be nonempty and unique per batch.
 	RecordBatch(ctx context.Context, token string, events []BatchEvent) error

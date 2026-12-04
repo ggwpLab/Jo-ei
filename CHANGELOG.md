@@ -7,8 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Standalone public package-result lookup at `/lookup/`, with an unauthenticated
+  read-only API for exact ecosystem/name/version coordinates. It shows the last
+  recorded result, diagnostic details, or No data without starting new checks.
+- Ready filtered npm/PyPI metadata caching with a 60-second TTL, a shared
+  256 MiB budget, policy/age invalidation, and credential/address isolation.
+- Configurable metadata cache TTL and size through `cache.metadata.ttl_seconds`
+  and `cache.metadata.max_size_mb`; either zero disables retention.
+- PyPI age and denylist filtering for HTML Simple, JSON Simple, and legacy JSON
+  indexes, using individual file upload dates. Preliminary age holds from
+  npm/PyPI metadata filtering now appear in quarantine.
+
 ### Fixed
 
+- Accepted artifact downloads and checks finish and cache allowed files after
+  client disconnect; service shutdown retains control of downloads and rechecks.
+- Gate Pipeline stops ERROR at the failed stage and renders it red in all
+  three treatments.
+- Denylist enforcement also covers cached artifacts and disabled CVE scanning.
+- Public Docker lookup retains the exact requested digest alongside display tags.
+- OSV and Trivy findings retain actual CVSS assessments; the UI distinguishes
+  unavailable scores from a real 0.0.
+- Upstream metadata absent from every mirror returns 404 instead of 502.
 - Console history keeps CVE details on their original events; paging older
   assessments no longer changes an already selected event.
 - Threat details display the recorded reason and gate, including failed cache
@@ -17,6 +39,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- HTTP 404/429 outcomes remain in diagnostic logs and HTTP metrics, and no
+  longer create ERROR observations or verdict counters. Existing history is
+  preserved. Metadata responses require client revalidation after policy changes.
 - Removed the nonfunctional `supply_chain_block` profile setting and unused
   S3 connection settings. Supply-chain enforcement uses `supply_chain.mode`;
   the unsupported S3 backend still fails at startup.

@@ -171,6 +171,7 @@
   /* Convert a wire event into the row shape the screens render. */
   function reviveEvent(e) {
     const r = { ...e, ts: new Date(e.ts) };
+    r.source = e.source || "artifact";
     if (r.supply) {
       r.supply.published_at = new Date(r.supply.published_at);
       if (r.supply.block_until) r.supply.block_until = new Date(r.supply.block_until);
