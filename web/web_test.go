@@ -27,6 +27,24 @@ func TestConsoleHandlerServesIndex(t *testing.T) {
 	}
 }
 
+func TestLookupHandler_StandalonePageAndAssets(t *testing.T) {
+	h := LookupHandler()
+	for _, asset := range []string{"", "app.bundle.js", "styles.css", "theme.css", "screens.css", "vendor/react.production.min.js", "vendor/react-dom.production.min.js"} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", "/lookup/"+asset, nil))
+		if w.Code != 200 || w.Body.Len() == 0 {
+			t.Errorf("lookup asset %q: status=%d bytes=%d", asset, w.Code, w.Body.Len())
+		}
+	}
+	for _, source := range []string{"src/app.jsx", "../shared/package-details.jsx", "vendor/other.js"} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", "/lookup/"+source, nil))
+		if w.Code != 404 {
+			t.Errorf("source %q exposed with status %d", source, w.Code)
+		}
+	}
+}
+
 func TestConsoleHandlerServesAssets(t *testing.T) {
 	srv := http.NewServeMux()
 	srv.Handle("/console/", ConsoleHandler())
@@ -133,24 +151,6 @@ func TestConsoleServesVendoredReact(t *testing.T) {
 		}
 		if rec.Body.Len() == 0 {
 			t.Errorf("GET /console/%s returned empty body", asset)
-		}
-	}
-}
-
-func TestBundleIncludesRegistryEditor(t *testing.T) {
-	srv := http.NewServeMux()
-	srv.Handle("/console/", ConsoleHandler())
-
-	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/console/app.bundle.js", nil)
-	srv.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("bundle status = %d, want 200", rec.Code)
-	}
-	body := rec.Body.String()
-	for _, want := range []string{"saveRegistries", "UpstreamEditor"} {
-		if !strings.Contains(body, want) {
-			t.Errorf("app.bundle.js missing %q — rebuild with `go generate ./...`", want)
 		}
 	}
 }

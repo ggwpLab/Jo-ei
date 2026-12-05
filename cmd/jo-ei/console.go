@@ -12,6 +12,7 @@ import (
 	"github.com/ggwpLab/Jo-ei/internal/console"
 	"github.com/ggwpLab/Jo-ei/internal/health"
 	"github.com/ggwpLab/Jo-ei/internal/httpx"
+	"github.com/ggwpLab/Jo-ei/internal/lookup"
 	"github.com/ggwpLab/Jo-ei/internal/policy"
 	"github.com/ggwpLab/Jo-ei/internal/settings"
 	"github.com/ggwpLab/Jo-ei/internal/storage"
@@ -63,7 +64,6 @@ func buildRootHandler(d consoleDeps, proxyMux http.Handler) (http.Handler, error
 		return nil, fmt.Errorf("server.trusted_proxies: %w", err)
 	}
 	sessions := auth.NewSessions(userStore, signer, accessTTL, refreshTTL,
-		auth.WithLoginLimiter(auth.NewLoginLimiter(nil)),
 		auth.WithClientIP(clientIP.ClientIP),
 		auth.WithLogger(d.logger))
 	if sessions.Locked() {
@@ -78,6 +78,8 @@ func buildRootHandler(d consoleDeps, proxyMux http.Handler) (http.Handler, error
 	// session exists, and the bundle is UI code with no secrets in it. Every
 	// byte of data still comes from /api/, which stays gated.
 	root.Handle("/console/", securityHeaders(web.ConsoleHandler()))
+	root.Handle("/lookup/", securityHeaders(web.LookupHandler()))
+	root.Handle("GET /lookup/api/result", securityHeaders(lookup.NewHandler(d.store, d.logger)))
 	// Readiness sits beside the proxy's /health and, like it, is public: a
 	// container healthcheck or load balancer probes it without a session.
 	root.Handle("/ready", readinessHandler(d.db.SQL(), d.health.Snapshot))

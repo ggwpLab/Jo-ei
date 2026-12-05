@@ -1,15 +1,40 @@
 package policy_test
 
 import (
+	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/ggwpLab/Jo-ei/internal/config"
+	"github.com/ggwpLab/Jo-ei/internal/gate"
 	"github.com/ggwpLab/Jo-ei/internal/policy"
 )
+
+func TestMetadataSnapshot_PersistenceAndImmutability(t *testing.T) {
+	fs := &fakeStore{}
+	r, err := policy.NewRuntimeWithStore(sc(), cve(), prof(), nil, fs)
+	require.NoError(t, err)
+	_, oldFilter, oldRev := r.MetadataSnapshot()
+	ref := &gate.PackageRef{Ecosystem: "npm", Name: "pkg", Version: "1"}
+	meta := &gate.PackageMetadata{PublishedAt: time.Now()}
+	require.False(t, oldFilter.Check(context.Background(), ref, meta).Allowed)
+	p := r.Current()
+	p.Mode = "off"
+	fs.saveErr = errors.New("disk full")
+	require.Error(t, r.Apply(p))
+	_, _, rev := r.MetadataSnapshot()
+	require.Equal(t, oldRev, rev)
+	fs.saveErr = nil
+	require.NoError(t, r.Apply(p))
+	_, filter, rev := r.MetadataSnapshot()
+	require.Greater(t, rev, oldRev)
+	require.True(t, filter.Check(context.Background(), ref, meta).Allowed)
+	require.False(t, oldFilter.Check(context.Background(), ref, meta).Allowed)
+}
 
 // fakeStore is an in-memory policy.SettingsStore.
 type fakeStore struct {

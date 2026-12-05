@@ -59,6 +59,8 @@ func (s *ICAPScanner) Scan(ctx context.Context, filePath string) (*gate.AVResult
 		return nil, fmt.Errorf("connecting to icap server: %w", err)
 	}
 	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
 
 	deadline := time.Now().Add(s.timeout)
 	if dl, ok := ctx.Deadline(); ok && dl.Before(deadline) {

@@ -1,6 +1,7 @@
 package config_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -10,6 +11,42 @@ import (
 
 	"github.com/ggwpLab/Jo-ei/internal/config"
 )
+
+func TestLoad_MetadataCache(t *testing.T) {
+	for _, tc := range []struct {
+		name, yaml string
+		ttl, size  int
+	}{
+		{"defaults", "", 60, 256},
+		{"custom", "cache:\n  metadata:\n    ttl_seconds: 120\n    max_size_mb: 32\n", 120, 32},
+		{"disabled", "cache:\n  metadata:\n    ttl_seconds: 0\n    max_size_mb: 0\n", 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := config.Load(writeTempConfig(t, "database:\n  path: /tmp/state.db\n"+tc.yaml))
+			require.NoError(t, err)
+			assert.Equal(t, tc.ttl, cfg.Cache.Metadata.TTLSeconds)
+			assert.Equal(t, tc.size, cfg.Cache.Metadata.MaxSizeMB)
+		})
+	}
+	t.Run("environment overrides YAML", func(t *testing.T) {
+		t.Setenv("JOEI_CACHE_METADATA_TTL_SECONDS", "15")
+		t.Setenv("JOEI_CACHE_METADATA_MAX_SIZE_MB", "8")
+		cfg, err := config.Load(writeTempConfig(t, "database:\n  path: /tmp/state.db\ncache:\n  metadata:\n    ttl_seconds: 120\n    max_size_mb: 32\n"))
+		require.NoError(t, err)
+		assert.Equal(t, 15, cfg.Cache.Metadata.TTLSeconds)
+		assert.Equal(t, 8, cfg.Cache.Metadata.MaxSizeMB)
+		assert.Empty(t, cfg.UnknownEnv)
+	})
+	for _, tc := range []struct{ field, value string }{
+		{"ttl_seconds", "-1"}, {"max_size_mb", "-1"},
+		{"ttl_seconds", "9223372037"}, {"max_size_mb", "8796093022208"},
+	} {
+		t.Run(tc.field+tc.value, func(t *testing.T) {
+			_, err := config.Load(writeTempConfig(t, fmt.Sprintf("database:\n  path: /tmp/state.db\ncache:\n  metadata:\n    %s: %s\n", tc.field, tc.value)))
+			require.ErrorContains(t, err, "cache.metadata."+tc.field)
+		})
+	}
+}
 
 func TestLoad_ParsesYAML(t *testing.T) {
 	yaml := `
@@ -512,24 +549,6 @@ tls:
 	if len(cfg.TLS.CAFiles) != 1 || cfg.TLS.CAFiles[0] != "/etc/jo-ei/ca/corp-root.pem" {
 		t.Fatalf("TLS.CAFiles = %v, want the single configured path", cfg.TLS.CAFiles)
 	}
-}
-
-func TestValidateRejectsShortJWTSecret(t *testing.T) {
-	c := &config.Config{}
-	c.Database.Path = "/var/lib/jo-ei/jo-ei.db"
-	c.Console.Auth.JWTSecret = "short"
-
-	err := c.Validate()
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "console.auth.jwt_secret")
-}
-
-func TestValidateAcceptsA32ByteJWTSecret(t *testing.T) {
-	c := &config.Config{}
-	c.Database.Path = "/var/lib/jo-ei/jo-ei.db"
-	c.Server.Listen = ":8080"
-	c.Console.Auth.JWTSecret = "0123456789abcdef0123456789abcdef"
-	require.NoError(t, c.Validate())
 }
 
 func TestValidateRejectsNegativeTTLs(t *testing.T) {

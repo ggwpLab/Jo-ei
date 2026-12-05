@@ -319,6 +319,7 @@ func (s *server) quarantine(w http.ResponseWriter, r *http.Request) {
 		PublishedAt time.Time `json:"published_at"`
 		BlockUntil  time.Time `json:"block_until"`
 		RequestID   string    `json:"request_id"`
+		Source      string    `json:"source,omitempty"`
 	}
 	events := s.cfg.Store.Quarantine(r.Context(), time.Now())
 	out := make([]qJSON, 0, len(events))
@@ -326,6 +327,7 @@ func (s *server) quarantine(w http.ResponseWriter, r *http.Request) {
 		out = append(out, qJSON{
 			Eco: ev.Ecosystem, Pkg: ev.Package, Ver: ev.Version,
 			PublishedAt: ev.PublishedAt, BlockUntil: ev.BlockUntil, RequestID: ev.RequestID,
+			Source: ev.Source,
 		})
 	}
 	s.writeJSON(w, r, http.StatusOK, map[string]any{"quarantine": out})

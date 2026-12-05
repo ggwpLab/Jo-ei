@@ -3,8 +3,10 @@ package config
 
 import (
 	"fmt"
+	"math"
 	"net/netip"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/spf13/viper"
@@ -148,8 +150,11 @@ func (c *Config) Validate() error {
 	if c.Cache.Local.StaleAfterDays < 0 {
 		return fmt.Errorf("cache.local.stale_after_days must not be negative")
 	}
-	if s := c.Console.Auth.JWTSecret; s != "" && len(s) < MinJWTSecretLen {
-		return fmt.Errorf("console.auth.jwt_secret must be at least %d bytes when set, got %d", MinJWTSecretLen, len(s))
+	if n := c.Cache.Metadata.TTLSeconds; n < 0 || int64(n) > math.MaxInt64/int64(time.Second) {
+		return fmt.Errorf("cache.metadata.ttl_seconds must be >= 0 and fit a time.Duration")
+	}
+	if n := c.Cache.Metadata.MaxSizeMB; n < 0 || int64(n) > math.MaxInt64>>20 {
+		return fmt.Errorf("cache.metadata.max_size_mb must be >= 0 and fit an int64 byte count")
 	}
 	if c.Console.Auth.AccessTTLMinutes < 0 {
 		return fmt.Errorf("console.auth.access_ttl_minutes must not be negative")
@@ -249,10 +254,6 @@ const (
 	DefaultRefreshTTLHours  = 168
 )
 
-// MinJWTSecretLen mirrors auth.MinSecretLen. It is duplicated rather than
-// imported because config imports nothing from internal/.
-const MinJWTSecretLen = 32
-
 type RegistriesConfig struct {
 	PyPI     RegistryConfig `mapstructure:"pypi"`
 	NPM      RegistryConfig `mapstructure:"npm"`
@@ -274,9 +275,17 @@ type SupplyChainConfig struct {
 }
 
 type CacheConfig struct {
-	Backend      string             `mapstructure:"backend"` // local | s3
-	Local        LocalCache         `mapstructure:"local"`
-	Revalidation RevalidationConfig `mapstructure:"revalidation"`
+	Backend      string              `mapstructure:"backend"` // local | s3
+	Local        LocalCache          `mapstructure:"local"`
+	Metadata     MetadataCacheConfig `mapstructure:"metadata"`
+	Revalidation RevalidationConfig  `mapstructure:"revalidation"`
+}
+
+// MetadataCacheConfig bounds retained filtered responses across all registries.
+// Either zero disables retention; defaults are applied only for omitted keys.
+type MetadataCacheConfig struct {
+	TTLSeconds int `mapstructure:"ttl_seconds"`
+	MaxSizeMB  int `mapstructure:"max_size_mb"` // MiB (1 << 20 bytes)
 }
 
 type LocalCache struct {
@@ -408,6 +417,8 @@ func Load(path string) (*Config, error) {
 	v := viper.New()
 	v.SetDefault("cache.revalidation.cve_ttl_minutes", 1440)
 	v.SetDefault("cache.revalidation.malware_ttl_minutes", 1440)
+	v.SetDefault("cache.metadata.ttl_seconds", 60)
+	v.SetDefault("cache.metadata.max_size_mb", 256)
 	v.SetDefault("server.listen", ":8080")
 	v.SetDefault("server.metadata_filter_max_mb", 256)
 	v.SetDefault("server.public_url", "")

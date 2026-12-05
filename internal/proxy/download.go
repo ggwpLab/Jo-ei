@@ -57,6 +57,11 @@ func (h *Handler) serveDownload(w http.ResponseWriter, r *http.Request, requestI
 		meta, err := h.cfg.Adapter.FetchMetadata(ctx, ref)
 		if err != nil {
 			atts, hasAtts := upstream.AttemptsFrom(err)
+			if hasAtts && atts.AllNotFound() {
+				log.Warn().Array("upstream_attempts", atts).Msg("metadata not found on any upstream")
+				fail(gate.GateSupply, "artifact_not_found", http.StatusNotFound)
+				return
+			}
 			if status, retry, ok := atts.Throttled(h.cfg.Throttles); hasAtts && ok {
 				log.Warn().Array("upstream_attempts", atts).Msg("upstream metadata unavailable: mirrors throttled")
 				httpx.SetRetryAfter(w.Header(), retry)

@@ -374,8 +374,11 @@ func (h *Handler) record(log zerolog.Logger, requestID string, pp ParsedPath, ve
 	if mod != nil {
 		mod(&ev)
 	}
+	if ev.Version != pp.Reference {
+		ev.RequestedVersion = pp.Reference
+	}
 	logx.Outcome(log, ev)
-	if h.cfg.Recorder != nil {
+	if h.cfg.Recorder != nil && ev.Recordable() {
 		h.cfg.Recorder.Record(ev)
 	}
 }

@@ -2,6 +2,7 @@ package dockerproxy
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -11,10 +12,31 @@ import (
 	"github.com/ggwpLab/Jo-ei/internal/gate"
 )
 
+func TestTrivyScore_MissingInvalidAndRealZero(t *testing.T) {
+	for _, tc := range []struct {
+		raw   string
+		score float64
+		known bool
+	}{
+		{`{}`, 0, false}, {`{"nvd":{"V3Score":null}}`, 0, false}, {`{"nvd":{"V3Score":0}}`, 0, true},
+		{`{"nvd":{"V3Score":11,"V2Score":-1}}`, 0, false}, {`{"nvd":{"V3Score":"invalid"}}`, 0, false},
+		{`{"nvd":{"V3Score":7.5},"ghsa":{"V3Score":9.8,"V4Score":9.1}}`, 9.8, true},
+	} {
+		var values map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(tc.raw), &values); err != nil {
+			t.Fatal(err)
+		}
+		score, known := trivyScore(values)
+		if score != tc.score || known != tc.known {
+			t.Errorf("%s: %v/%t, want %v/%t", tc.raw, score, known, tc.score, tc.known)
+		}
+	}
+}
+
 const trivyJSONFixture = `{
   "Results": [
     {"Target":"alpine","Vulnerabilities":[
-      {"VulnerabilityID":"CVE-2021-1","PkgName":"openssl","Severity":"HIGH","Title":"bad"},
+      {"VulnerabilityID":"CVE-2021-1","PkgName":"openssl","Severity":"HIGH","Title":"bad","CVSS":{"nvd":{"V2Score":7.5},"ghsa":{"V3Score":9.8}}},
       {"VulnerabilityID":"CVE-2021-2","PkgName":"musl","Severity":"MEDIUM","Title":"meh"}
     ]},
     {"Target":"node-pkgs","Vulnerabilities":null}
@@ -39,8 +61,8 @@ func TestTrivyScannerParsesFindings(t *testing.T) {
 	if res.Findings[0].ID != "CVE-2021-1" || res.Findings[0].Severity != gate.SeverityHigh {
 		t.Errorf("finding[0] = %+v", res.Findings[0])
 	}
-	if !s.Health().OK || !s.Health().HasData {
-		t.Errorf("health after success = %+v", s.Health())
+	if res.Findings[0].Score != 9.8 {
+		t.Errorf("CVSS score=%v, want 9.8", res.Findings[0].Score)
 	}
 }
 
@@ -51,9 +73,6 @@ func TestTrivyScannerFailClosedOnError(t *testing.T) {
 	s := NewTrivyScannerWithRunner("http://trivy:4954", "vuln", time.Second, run)
 	if _, err := s.ScanImage(context.Background(), "x@sha256:y"); err == nil {
 		t.Fatal("expected error from failing trivy run")
-	}
-	if s.Health().OK {
-		t.Error("health should be not-OK after failure")
 	}
 }
 

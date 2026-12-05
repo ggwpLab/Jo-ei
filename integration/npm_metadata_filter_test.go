@@ -354,7 +354,7 @@ func TestIntegration_NPMMetadataFilter_HidesFreshVersion(t *testing.T) {
 
 	assert.True(t, strings.HasPrefix(resp.Header.Get("ETag"), `"joei.`), "got %q", resp.Header.Get("ETag"))
 	assert.Empty(t, resp.Header.Get("Last-Modified"), "a date validator would let the client revalidate around us")
-	assert.Equal(t, "public, max-age=300", resp.Header.Get("Cache-Control"))
+	assert.Equal(t, "private, no-cache", resp.Header.Get("Cache-Control"))
 	assert.Equal(t, fmt.Sprint(len(body)), resp.Header.Get("Content-Length"))
 }
 
@@ -542,8 +542,8 @@ func TestIntegration_NPMMetadataFilter_RevalidateWithOurTag(t *testing.T) {
 	assert.Equal(t, http.StatusNotModified, second.StatusCode)
 	assert.Empty(t, body)
 	assert.Equal(t, ourTag, second.Header.Get("ETag"))
-	assert.Equal(t, "public, max-age=300", second.Header.Get("Cache-Control"),
-		"the own-304 path deliberately relays upstream's Cache-Control")
+	assert.Equal(t, "private, no-cache", second.Header.Get("Cache-Control"),
+		"client revalidation must observe policy changes even after a 304")
 	assert.Empty(t, reg.lastPackumentRequest(t).Get("If-None-Match"),
 		"our own tag must never be forwarded upstream")
 	assert.Empty(t, reg.lastPackumentRequest(t).Get("If-Modified-Since"))

@@ -19,6 +19,34 @@ import (
 //go:embed console/vendor
 var consoleFiles embed.FS
 
+//go:embed lookup/index.html lookup/app.bundle.js lookup/styles.css
+var lookupFiles embed.FS
+
+// lookupAssets shares visual assets without loading console application code.
+type lookupAssets struct{}
+
+func (lookupAssets) Open(name string) (fs.File, error) {
+	if !fs.ValidPath(name) {
+		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrInvalid}
+	}
+	switch name {
+	case ".":
+		return lookupFiles.Open("lookup")
+	case "theme.css":
+		return consoleFiles.Open("console/styles.css")
+	case "screens.css":
+		return consoleFiles.Open("console/screens.css")
+	case "vendor/react.production.min.js", "vendor/react-dom.production.min.js":
+		return consoleFiles.Open("console/" + name)
+	default:
+		return lookupFiles.Open("lookup/" + name)
+	}
+}
+
+func LookupHandler() http.Handler {
+	return http.StripPrefix("/lookup", http.FileServer(http.FS(lookupAssets{})))
+}
+
 // ConsoleHandler returns an http.Handler that serves the embedded console.
 // Mount it under the "/console/" path prefix; requests are stripped of the
 // "/console" prefix before hitting the embedded file server, so "/console/"

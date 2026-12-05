@@ -159,10 +159,7 @@ func (a *PyPIAdapter) fetchMetadataFrom(ctx context.Context, base string, ref *g
 func parsePyPIUploadTime(s string) (time.Time, error) {
 	t, err := time.Parse(time.RFC3339, s)
 	if err != nil {
-		t, err = time.Parse("2006-01-02T15:04:05.999999Z07:00", s)
-		if err != nil {
-			return time.Time{}, fmt.Errorf("parsing upload_time_iso_8601 %q: %w", s, err)
-		}
+		return time.Time{}, fmt.Errorf("parsing upload_time_iso_8601 %q: %w", s, err)
 	}
 	return t, nil
 }

@@ -36,9 +36,10 @@ func (e *ValidationError) Error() string {
 }
 
 type runtimeSnapshot struct {
-	engine *Engine
-	filter *supplychain.Filter
-	params RuntimeParams
+	revision uint64
+	engine   *Engine
+	filter   *supplychain.Filter
+	params   RuntimeParams
 }
 
 // Runtime holds the current policy Engine and supply-chain Filter behind an
@@ -144,11 +145,32 @@ func (r *Runtime) install(p RuntimeParams) {
 	prof.CVEMinSeverity = p.CVEBlockOn
 	prof.Allowlist = p.AllowlistCVE
 	prof.Denylist = p.Denylist
+	revision := uint64(1)
+	if old := r.cur.Load(); old != nil {
+		revision = old.revision + 1
+	}
 	r.cur.Store(&runtimeSnapshot{
-		engine: NewEngine(r.cveCfg, prof),
-		filter: filter,
-		params: p,
+		revision: revision,
+		engine:   NewEngine(r.cveCfg, prof),
+		filter:   filter,
+		params:   p,
 	})
+}
+
+// MetadataSnapshot keeps all per-file decisions on one policy revision.
+func (r *Runtime) MetadataSnapshot() (gate.PolicyDecider, gate.SCFilter, uint64) {
+	s := r.cur.Load()
+	return s.engine, s.filter, s.revision
+}
+
+func (r *Runtime) PublishMetadata(revision uint64, publish func()) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.cur.Load().revision != revision {
+		return false
+	}
+	publish()
+	return true
 }
 
 var validModes = map[string]bool{"enforce": true, "dry_run": true, "off": true}

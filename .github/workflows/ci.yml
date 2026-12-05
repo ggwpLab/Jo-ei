@@ -30,16 +30,16 @@ jobs:
       - name: Verify console bundle is up to date
         run: |
           go generate ./...
-          if ! git diff --exit-code -- web/console/app.bundle.js; then
+          if ! git diff --exit-code -- web/console/app.bundle.js web/lookup/app.bundle.js; then
             echo "app.bundle.js is stale: run 'go generate ./...' and commit the result"; exit 1
           fi
       - name: Build
         run: go build ./...
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
       - name: Console behavior tests
-        run: node --test web/console/behavior.test.cjs
+        run: node --test web/console/behavior.test.cjs web/lookup/behavior.test.cjs
       - name: Unit tests (race)
         run: go test ./... -race
       - name: Integration tests

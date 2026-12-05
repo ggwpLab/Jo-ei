@@ -1,0 +1,36 @@
+.lookup-body { overflow: auto; }
+.lookup-page { max-width: 1000px; margin: 0 auto; padding: 48px 28px 24px; }
+.lookup-brand { display: flex; align-items: center; gap: 14px; font-size: 24px; font-weight: 700; }
+.lookup-mark { color: var(--jade-l); font-size: 32px; }
+.lookup-brand-sub { display: block; color: var(--washi-faint); font-size: 12px; font-weight: 400; letter-spacing: .08em; text-transform: uppercase; }
+.lookup-intro { margin: 48px 0 28px; }
+.lookup-intro h1 { font-size: clamp(26px, 4vw, 36px); letter-spacing: -.025em; margin: 8px 0 12px; }
+.lookup-intro p, .lookup-hint, .lookup-disclaimer { color: var(--washi-dim); line-height: 1.65; }
+.lookup-form, .lookup-result, .lookup-notice { background: var(--ink-800); border: 1px solid var(--line); border-radius: 12px; padding: 24px; }
+.lookup-fields { display: grid; grid-template-columns: 150px minmax(0, 1fr) 210px; gap: 16px; }
+.lookup-fields label { display: flex; flex-direction: column; gap: 8px; color: var(--washi-dim); font-size: 12px; }
+.lookup-fields input, .lookup-fields select { width: 100%; min-width: 0; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--ink-900); color: var(--washi); padding: 11px 12px; font: inherit; font-size: 14px; }
+.lookup-fields input:focus, .lookup-fields select:focus { outline: 2px solid var(--jade); outline-offset: 2px; }
+.lookup-form-foot { margin-top: 20px; display: flex; gap: 20px; align-items: center; justify-content: space-between; font-size: 12px; }
+.lookup-output { margin-top: 24px; min-height: 100px; }
+.lookup-result { border-top: 3px solid var(--jade); }
+.lookup-result.block, .lookup-result.error, .lookup-notice.error { border-top: 3px solid var(--vermilion); }
+.lookup-result-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.lookup-package { font-size: 22px; margin: 20px 0 12px; overflow-wrap: anywhere; }
+.lookup-explanation { font-size: 16px; line-height: 1.6; margin-bottom: 20px; }
+.lookup-facts { grid-template-columns: 100px minmax(0, 1fr); }
+.lookup-result dd, .lookup-result .cve-sum, .lookup-result .cve-id { overflow-wrap: anywhere; }
+.lookup-result .label-h { margin-top: 26px; }
+.lookup-result .cve-card .kv { grid-template-columns: 100px minmax(0, 1fr); }
+.lookup-disclaimer { margin: 24px 0 0; padding-top: 16px; border-top: 1px solid var(--line); font-size: 12px; }
+.lookup-notice h2 { font-size: 20px; margin-bottom: 10px; }
+.lookup-notice p { color: var(--washi-dim); line-height: 1.7; margin: 0; }
+.lookup-footer { padding-top: 28px; color: var(--washi-faint); font-size: 12px; }
+@media (max-width: 720px) {
+  .lookup-page { padding: 28px 16px 20px; }
+  .lookup-intro { margin-top: 32px; }
+  .lookup-fields { grid-template-columns: 1fr; }
+  .lookup-form-foot { align-items: stretch; flex-direction: column; gap: 12px; }
+  .lookup-form, .lookup-result, .lookup-notice { padding: 20px 16px; }
+  .lookup-result .cve-top { flex-wrap: wrap; }
+}

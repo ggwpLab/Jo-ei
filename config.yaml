@@ -131,6 +131,11 @@ malware:
 
 cache:
   backend: "local"
+  # Ready filtered npm/PyPI responses, shared across registries in memory.
+  # Either zero disables retention; filtering and quarantine still apply.
+  metadata:
+    ttl_seconds: 60
+    max_size_mb: 256 # MiB, including retained identity/gzip bodies and headers
   local:
     path: "/var/cache/jo-ei"
     max_size_gb: 100

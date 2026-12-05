@@ -59,11 +59,10 @@ func (h *Handler) recheckExpired(ctx context.Context, ref *gate.PackageRef, entr
 	if cve, malware := h.recheckDue(entry, time.Now()); !cve && !malware {
 		return nil
 	}
-	// WithoutCancel: the flight's scan serves every waiter — a leader whose
-	// client disconnects must not cancel it for the others.
-	flightCtx := context.WithoutCancel(ctx)
+	// Each caller already has a service-owned work lease, so the leader's
+	// context survives disconnect and is canceled only at service shutdown.
 	v, _, _ := h.recheckGroup.Do(ref.Key(), func() (any, error) {
-		return h.runRechecks(flightCtx, ref, entry, log), nil
+		return h.runRechecks(ctx, ref, entry, log), nil
 	})
 	out, _ := v.(*recheckOutcome)
 	return out

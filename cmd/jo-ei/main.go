@@ -90,6 +90,8 @@ func run(ctx context.Context, cfgPath string) (runErr error) {
 	group := newShutdownGroup(time.Duration(cfg.Server.ShutdownTimeoutSeconds)*time.Second, st.requestWriterFlush)
 	defer group.Close()
 	defer func() { runErr = errors.Join(runErr, st.shutdownWriters(group.Begin(), serverLog)) }()
+	work := proxy.NewWorkGroup()
+	defer func() { runErr = errors.Join(runErr, work.Shutdown(group.Begin())) }()
 
 	up, err := buildUpstream(cfg, mx, serverLog)
 	if err != nil {
@@ -106,6 +108,9 @@ func run(ctx context.Context, cfgPath string) (runErr error) {
 	}
 
 	shared := sharedDeps{
+		metadataCache:  proxy.NewMetadataCache(int64(cfg.Cache.Metadata.MaxSizeMB)<<20, time.Duration(cfg.Cache.Metadata.TTLSeconds)*time.Second),
+		metadataPolicy: st.policy,
+		work:           work,
 		filter:         st.policy,
 		cache:          cache.AsArtifactCache(st.cache),
 		logger:         logger,
@@ -139,9 +144,7 @@ func run(ctx context.Context, cfgPath string) (runErr error) {
 	}
 	shared.cveScanner = sc.cve
 	shared.avScanner = sc.av
-	if cfg.CVE.Enabled {
-		shared.policy = st.policy
-	}
+	shared.policy = st.policy
 
 	routes, err := buildProxyRoutes(cfg, shared, sc, up, st.policy, st.cache, mx)
 	if err != nil {

@@ -31,7 +31,7 @@
   };
 
   const J = (window.JOEI = {
-    ECO, GATES,
+    ECO,
     requests: [],
     quarantine: [],
     daily: [], // per-UTC-day metric rows, oldest-first (for left→right sparklines)
@@ -171,6 +171,7 @@
   /* Convert a wire event into the row shape the screens render. */
   function reviveEvent(e) {
     const r = { ...e, ts: new Date(e.ts) };
+    r.source = e.source || "artifact";
     if (r.supply) {
       r.supply.published_at = new Date(r.supply.published_at);
       if (r.supply.block_until) r.supply.block_until = new Date(r.supply.block_until);
@@ -558,7 +559,6 @@
     }
   }
 
-  J.load = load;
   J.savePolicy = savePolicy;
   J.editList = editList;
   J.changePassword = changePassword;

@@ -40,9 +40,14 @@ type osvQueryResponse struct {
 }
 
 type osvVulnerability struct {
-	ID               string   `json:"id"`
-	Aliases          []string `json:"aliases"`
-	Summary          string   `json:"summary"`
+	ID       string        `json:"id"`
+	Aliases  []string      `json:"aliases"`
+	Summary  string        `json:"summary"`
+	Severity []osvSeverity `json:"severity"`
+	Affected []struct {
+		Package  osvPackage    `json:"package"`
+		Severity []osvSeverity `json:"severity"`
+	} `json:"affected"`
 	DatabaseSpecific struct {
 		Severity string `json:"severity"`
 	} `json:"database_specific"`
@@ -213,31 +218,28 @@ func (s *OSVScanner) queryOSV(ctx context.Context, ref *gate.PackageRef) (*gate.
 		return nil, fmt.Errorf("decoding OSV response: %w", err)
 	}
 
-	return s.toScanResult(osvResp)
-}
-
-// toScanResult converts an OSV API response to a gate.ScanResult.
-func (s *OSVScanner) toScanResult(resp osvQueryResponse) (*gate.ScanResult, error) {
 	var findings []gate.CVEFinding
-	for _, v := range resp.Vulns {
+	for _, v := range osvResp.Vulns {
 		id := canonicalID(v.ID, v.Aliases)
+		assessments := append([]osvSeverity(nil), v.Severity...)
+		for _, affected := range v.Affected {
+			if affected.Package.Ecosystem == ecosystem && affected.Package.Name == ref.Name {
+				assessments = append(assessments, affected.Severity...)
+			}
+		}
+		score, known := osvScore(assessments)
 		findings = append(findings, gate.CVEFinding{
 			ID:       id,
 			Aliases:  aliasesWithout(v.ID, v.Aliases, id),
 			Severity: gate.ParseSeverity(v.DatabaseSpecific.Severity),
 			Summary:  v.Summary,
+			Score:    score, ScoreKnown: known,
 		})
-	}
-
-	scanJSON, err := json.Marshal(findings)
-	if err != nil {
-		return nil, fmt.Errorf("marshalling scan findings: %w", err)
 	}
 
 	return &gate.ScanResult{
 		Clean:    len(findings) == 0,
 		Findings: findings,
-		ScanJSON: string(scanJSON),
 	}, nil
 }
 

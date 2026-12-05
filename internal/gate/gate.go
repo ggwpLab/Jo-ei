@@ -90,6 +90,17 @@ var ErrNoServableVersions = errors.New("no version left with a rewritable downlo
 // that version, which leaves any age-based rule mute.
 type VersionDecider func(version string, publishedAt time.Time) bool
 
+// ArtifactDecider applies metadata-only policy to an individual distribution.
+type ArtifactDecider func(*PackageRef, time.Time) bool
+
+// MetadataPolicy returns one immutable, versioned policy for a response build.
+type MetadataPolicy interface {
+	MetadataSnapshot() (PolicyDecider, SCFilter, uint64)
+	// PublishMetadata executes a bounded, nonblocking publication only while
+	// revision is current, serialized with policy updates. No network I/O.
+	PublishMetadata(revision uint64, publish func()) bool
+}
+
 // FilteredDocument is the result of rewriting a metadata document.
 type FilteredDocument struct {
 	// Body is the document to serve, re-encoded with every download link
@@ -142,6 +153,11 @@ type IndexRewriter interface {
 	// contentType the upstream Content-Type. An error means the document
 	// cannot be made safe to serve.
 	RewriteIndex(doc []byte, contentType, requestPath string) (IndexRewrite, error)
+}
+
+// IndexFilterer adds per-file policy to a safely rewritten index document.
+type IndexFilterer interface {
+	FilterIndex(ctx context.Context, doc []byte, contentType, requestPath string, maxBytes int64, decide ArtifactDecider) (IndexRewrite, error)
 }
 
 // ArtifactPathMatcher is an optional RegistryAdapter capability: recognising a
@@ -220,18 +236,26 @@ func (s Severity) AtLeast(threshold Severity) bool {
 
 // CVEFinding represents a single vulnerability found in a package.
 type CVEFinding struct {
-	ID       string   // canonical ID (CVE-YYYY-NNNNN or advisory ID if no CVE alias)
-	Aliases  []string // other IDs (GHSA-…, PYSEC-…, etc.)
-	Severity Severity
-	Summary  string
-	Score    float64 // CVSS score, 0 if unavailable
+	ID         string   // canonical ID (CVE-YYYY-NNNNN or advisory ID if no CVE alias)
+	Aliases    []string // other IDs (GHSA-…, PYSEC-…, etc.)
+	Severity   Severity
+	Summary    string
+	Score      float64
+	ScoreKnown bool // distinguishes a measured zero from an unavailable score
+}
+
+// CVSS also preserves historical positive scores written before ScoreKnown.
+func (f CVEFinding) CVSS() *float64 {
+	if f.Score >= 0 && f.Score <= 10 && (f.ScoreKnown || f.Score > 0) {
+		return &f.Score
+	}
+	return nil
 }
 
 // ScanResult records the outcome of a CVE scan for a package version.
 type ScanResult struct {
 	Clean    bool         // true iff Findings is empty
 	Findings []CVEFinding // all findings regardless of threshold
-	ScanJSON string       // raw JSON for storage in cache audit log
 }
 
 // CVEScanner scans a package for known vulnerabilities.

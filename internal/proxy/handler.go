@@ -22,6 +22,10 @@ import (
 
 // HandlerConfig groups dependencies for the ProxyHandler.
 type HandlerConfig struct {
+	MetadataCache  *MetadataCache
+	MetadataPolicy gate.MetadataPolicy
+	// Work owns accepted downloads through client disconnect and service drain.
+	Work       *WorkGroup
 	Adapter    gate.RegistryAdapter
 	Filter     gate.SCFilter
 	Cache      gate.ArtifactCache
@@ -75,8 +79,9 @@ var hopByHopHeaders = []string{
 
 // Handler is the main HTTP handler: intercepts downloads, applies SC filter, caches, proxies.
 type Handler struct {
-	cfg        HandlerConfig
-	httpClient *http.Client
+	metadataBuild *metadataBuild
+	cfg           HandlerConfig
+	httpClient    *http.Client
 	// log and metaLog are cfg.Logger tagged with this handler's components:
 	// artifact and transparent traffic, and metadata filtering respectively.
 	log     zerolog.Logger
@@ -92,6 +97,9 @@ type Handler struct {
 
 // NewHandler creates a new ProxyHandler.
 func NewHandler(cfg HandlerConfig) *Handler {
+	if cfg.Work == nil {
+		cfg.Work = NewWorkGroup()
+	}
 	client := cfg.HTTPClient
 	if client == nil {
 		client = &http.Client{Timeout: 60 * time.Second}
@@ -118,11 +126,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if rw, ok := h.cfg.Adapter.(gate.IndexRewriter); ok && rw.IsIndexRequest(r) {
-			h.proxyIndex(w, r, rw)
+			h.serveMetadataCached(w, r, func(h *Handler, w http.ResponseWriter, r *http.Request) { h.proxyIndex(w, r, rw) })
 			return
 		}
 		if mref, ok := h.metadataFilterRef(r); ok {
-			h.proxyMetadata(w, r, mref)
+			h.serveMetadataCached(w, r, func(h *Handler, w http.ResponseWriter, r *http.Request) { h.proxyMetadata(w, r, mref) })
 			return
 		}
 		// Metadata / simple API — proxy transparently, no interception
@@ -139,9 +147,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	log := logCtx.Logger()
 
-	// Exactly one outcome per intercepted request: a telemetry event and the
-	// matching log line. A nil Recorder disables only the event; telemetry can
-	// never fail a request.
+	// Log every outcome; expected upstream absence/throttling stays log-only.
+	// A nil Recorder disables telemetry, which can never fail a request.
 	start := time.Now()
 	record := func(verdict, gateName, reason string, status int, mod func(*gate.Event)) {
 		ev := gate.Event{
@@ -154,11 +161,28 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			mod(&ev)
 		}
 		logx.Outcome(log, ev)
-		if h.cfg.Recorder != nil {
+		if h.cfg.Recorder != nil && ev.Recordable() {
 			h.cfg.Recorder.Record(ev)
 		}
 	}
 
+	workCtx, done, accepted := h.cfg.Work.Start(r.Context())
+	if !accepted {
+		record(gate.VerdictError, gate.GateCache, "service_stopping", http.StatusServiceUnavailable, nil)
+		h.writeError(w, requestID, ref, http.StatusServiceUnavailable, "service_stopping")
+		return
+	}
+	defer done()
+	w = &connectedWriter{ResponseWriter: w, client: r.Context()}
+	r = r.Clone(workCtx)
+	// Denylist enforcement also applies without a CVE scanner and on cache hits.
+	if h.cfg.Policy != nil {
+		decision := h.cfg.Policy.Evaluate(ref, &gate.ScanResult{})
+		if !decision.Allowed && decision.Reason == gate.ReasonDenylisted {
+			h.blockCVE(w, requestID, ref, decision, record)
+			return
+		}
+	}
 	if entry, found := h.cfg.Cache.Get(ref); found {
 		h.serveCached(r.Context(), w, requestID, ref, entry, record, log)
 		return
@@ -290,6 +314,9 @@ func (h *Handler) proxyTransparent(w http.ResponseWriter, r *http.Request) {
 // returns an error only when the artifact cannot be opened (a 500 is written
 // in that case); streaming errors after headers are sent are logged only.
 func (h *Handler) serveFromCache(w http.ResponseWriter, entry *gate.ArtifactEntry, log zerolog.Logger) error {
+	if connected, ok := w.(*connectedWriter); ok && connected.client.Err() != nil {
+		return nil
+	}
 	f, err := os.Open(entry.ArtifactPath)
 	if err != nil {
 		http.Error(w, "cache read error", http.StatusInternalServerError)

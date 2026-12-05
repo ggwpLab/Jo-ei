@@ -7,8 +7,57 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-04
+
+This release adds public package diagnostics, caches ready filtered metadata,
+and applies PyPI age policy to individual files. Accepted package downloads
+continue checking and caching allowed artifacts after client disconnect.
+
+### Upgrading from 1.1
+
+- **Package diagnostics are public.** `/lookup/` and `/lookup/api/result` require
+  no console login and expose the last committed package result, including
+  block/error reasons and available findings. Apply reverse-proxy access rules
+  if package inventory should be visible only on an internal network.
+- **Back up the state database before upgrading.** Startup adds package-lookup
+  indexes and a requested-version column to telemetry. Existing observations
+  remain intact; historical Docker events without the requested digest cannot
+  be backfilled.
+- **Metadata response caching is enabled by default.**
+  `cache.metadata.ttl_seconds: 60` and `cache.metadata.max_size_mb: 256` bound
+  the shared in-memory cache. Either zero disables retention while keeping
+  filtering and quarantine. Policy changes and age transitions expire affected
+  responses sooner. Settings apply at startup and support environment overrides.
+- **HTTP 404/429 no longer create new ERROR observations or verdict counters.**
+  They remain in diagnostic logs and HTTP metrics; old observations remain.
+- **PyPI filtering now dates each file independently.** Newly uploaded wheels
+  can be held even in an older release. Metadata age rejections create
+  preliminary quarantine observations without downloading or scanning a file.
+
+### Added
+
+- Standalone public package-result lookup at `/lookup/`, with an unauthenticated
+  read-only API for exact ecosystem/name/version coordinates. It shows the last
+  recorded result, diagnostic details, or No data without starting new checks.
+- Ready filtered npm/PyPI metadata caching with a 60-second TTL, a shared
+  256 MiB budget, policy/age invalidation, and credential/address isolation.
+- Configurable metadata cache TTL and size through `cache.metadata.ttl_seconds`
+  and `cache.metadata.max_size_mb`; either zero disables retention.
+- PyPI age and denylist filtering for HTML Simple, JSON Simple, and legacy JSON
+  indexes, using individual file upload dates. Preliminary age holds from
+  npm/PyPI metadata filtering now appear in quarantine.
+
 ### Fixed
 
+- Accepted artifact downloads and checks finish and cache allowed files after
+  client disconnect; service shutdown retains control of downloads and rechecks.
+- Gate Pipeline stops ERROR at the failed stage and renders it red in all
+  three treatments.
+- Denylist enforcement also covers cached artifacts and disabled CVE scanning.
+- Public Docker lookup retains the exact requested digest alongside display tags.
+- OSV and Trivy findings retain actual CVSS assessments; the UI distinguishes
+  unavailable scores from a real 0.0.
+- Upstream metadata absent from every mirror returns 404 instead of 502.
 - Console history keeps CVE details on their original events; paging older
   assessments no longer changes an already selected event.
 - Threat details display the recorded reason and gate, including failed cache
@@ -17,10 +66,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- HTTP 404/429 outcomes remain in diagnostic logs and HTTP metrics, and no
+  longer create ERROR observations or verdict counters. Existing history is
+  preserved. Metadata responses require client revalidation after policy changes.
 - Removed the nonfunctional `supply_chain_block` profile setting and unused
   S3 connection settings. Supply-chain enforcement uses `supply_chain.mode`;
   the unsupported S3 backend still fails at startup.
 - Aligned Docker and CI on Go 1.26.11, including the GO-2026-6859 fix.
+
+### Known limitation
+
+- With `image_scan.client_wait_seconds: 0`, a Docker client disconnect during
+  the initial manifest fetch can still cancel that fetch before checks/cache.
+  The default `25` continues accepted image work after disconnect. This edge
+  remains a separate backlog item and is not fixed in this release.
 
 ## [1.1.0] - 2026-11-08
 
@@ -706,7 +765,8 @@ First public release.
 - Distroless non-root Docker image and a compose stack with ClamAV and Trivy
   sidecars.
 
-[Unreleased]: https://github.com/ggwpLab/Jo-ei/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/ggwpLab/Jo-ei/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/ggwpLab/Jo-ei/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/ggwpLab/Jo-ei/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/ggwpLab/Jo-ei/compare/v0.6.0...v1.0.0
 [0.6.0]: https://github.com/ggwpLab/Jo-ei/compare/v0.5.1...v0.6.0

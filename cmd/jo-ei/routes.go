@@ -21,13 +21,16 @@ import (
 
 // sharedDeps groups dependencies shared across every per-registry handler.
 type sharedDeps struct {
-	filter     gate.SCFilter
-	cache      gate.ArtifactCache
-	logger     zerolog.Logger
-	cveScanner gate.CVEScanner
-	policy     gate.PolicyDecider
-	avScanner  gate.AVScanner
-	recorder   gate.Recorder
+	metadataCache  *proxy.MetadataCache
+	metadataPolicy gate.MetadataPolicy
+	work           *proxy.WorkGroup
+	filter         gate.SCFilter
+	cache          gate.ArtifactCache
+	logger         zerolog.Logger
+	cveScanner     gate.CVEScanner
+	policy         gate.PolicyDecider
+	avScanner      gate.AVScanner
+	recorder       gate.Recorder
 	// adapterClient fetches upstream metadata; downloadClient downloads artifacts
 	// and serves transparent proxy requests. Both share one per-host
 	// concurrency-limiting transport so all traffic to a registry counts against
@@ -164,6 +167,9 @@ func minEnabledTTL(a, b time.Duration) time.Duration {
 // shared dependency set.
 func buildHandler(adapter gate.RegistryAdapter, shared sharedDeps) *proxy.Handler {
 	return proxy.NewHandler(proxy.HandlerConfig{
+		MetadataCache:       shared.metadataCache,
+		MetadataPolicy:      shared.metadataPolicy,
+		Work:                shared.work,
 		Adapter:             adapter,
 		Filter:              shared.filter,
 		Cache:               shared.cache,
