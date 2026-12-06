@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Docker manifest HEAD responses declare the same Content-Length as GET,
+  restoring Docker tag pulls. Unavailable cached manifests return an error
+  before either method reports success.
+
 ## [1.2.0] - 2026-12-04
 
 This release adds public package diagnostics, caches ready filtered metadata,

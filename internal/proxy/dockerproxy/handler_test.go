@@ -91,6 +91,146 @@ func TestHandlerManifestCleanServes(t *testing.T) {
 	}
 }
 
+func TestHandlerManifestContentLength(t *testing.T) {
+	for _, mediaType := range []string{mediaTypeOCIIndex, mediaTypeSchema2List, mediaTypeOCIManifest, mediaTypeSchema2Manifest} {
+		for _, firstMethod := range []string{http.MethodHead, http.MethodGet} {
+			t.Run(mediaType+"/"+firstMethod, func(t *testing.T) {
+				body := fmt.Sprintf(`{"schemaVersion":2,"mediaType":%q,"config":{"digest":"sha256:cfg"},"layers":[]}`, mediaType)
+				if isIndexMediaType(mediaType) {
+					body = fmt.Sprintf(`{"schemaVersion":2,"mediaType":%q,"manifests":[]}`, mediaType)
+				}
+				// Exceed net/http's automatic Content-Length buffering threshold.
+				body += strings.Repeat(" ", 4096)
+				upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					switch r.URL.Path {
+					case "/v2/library/test/manifests/latest", "/v2/library/test/manifests/sha256:img":
+						w.Header().Set("Content-Type", mediaType)
+						w.Header().Set("Docker-Content-Digest", "sha256:img")
+						_, _ = w.Write([]byte(body))
+					case "/v2/library/test/blobs/sha256:cfg":
+						_, _ = w.Write([]byte(`{"created":"2020-01-01T00:00:00Z"}`))
+					default:
+						http.NotFound(w, r)
+					}
+				}))
+				t.Cleanup(upstream.Close)
+				rec := &recspy{}
+				h := New(HandlerDeps{
+					Upstreams: []string{upstream.URL}, Scanner: stubScanner{}, AV: stubAV{},
+					Filter: allowFilter{}, Policy: findingPolicy{}, Cache: newFakeCache(),
+					Recorder: rec, Logger: zerolog.Nop(),
+				})
+				for _, ref := range []string{"latest", "latest", "sha256:img"} {
+					methods := []string{http.MethodHead, http.MethodGet}
+					if firstMethod == http.MethodGet {
+						methods = []string{http.MethodGet, http.MethodHead}
+					}
+					for _, method := range methods {
+						w := httptest.NewRecorder()
+						h.ServeHTTP(w, httptest.NewRequest(method, "/library/test/manifests/"+ref, nil))
+						if w.Code != http.StatusOK {
+							t.Fatalf("%s %s: status=%d body=%s", method, ref, w.Code, w.Body.String())
+						}
+						if got := w.Header().Get("Content-Length"); got != strconv.Itoa(len(body)) {
+							t.Errorf("%s %s: Content-Length=%q, want %d", method, ref, got, len(body))
+						}
+						if w.Header().Get("Docker-Content-Digest") != "sha256:img" || w.Header().Get("Content-Type") != mediaType {
+							t.Errorf("%s %s: headers=%v", method, ref, w.Header())
+						}
+						wantBody := body
+						if method == http.MethodHead {
+							wantBody = ""
+						}
+						if w.Body.String() != wantBody {
+							t.Errorf("%s %s: body differs (got %d bytes, want %d)", method, ref, w.Body.Len(), len(wantBody))
+						}
+					}
+				}
+				if isIndexMediaType(mediaType) {
+					if len(rec.events) != 0 {
+						t.Errorf("index recorded events: %+v", rec.events)
+					}
+				} else {
+					for i, ev := range rec.events {
+						want := gate.VerdictCache
+						if i == 0 {
+							want = gate.VerdictPass
+						}
+						if ev.Verdict != want {
+							t.Errorf("event %d verdict=%s, want %s", i, ev.Verdict, want)
+						}
+					}
+					if len(rec.events) != 6 {
+						t.Errorf("events=%d, want 6", len(rec.events))
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestHandlerManifestCacheReadFailure(t *testing.T) {
+	for _, method := range []string{http.MethodHead, http.MethodGet} {
+		for _, missing := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/missing=%t", method, missing), func(t *testing.T) {
+				rec := &recspy{}
+				h, repo, ref := newTestHandler(t, stubScanner{}, stubAV{}, rec)
+				path := t.TempDir()
+				if missing {
+					path = filepath.Join(path, "missing-manifest")
+				}
+				if err := h.cfg.Store.PutImageVerdict(repo, "sha256:img", path, true, "ok"); err != nil {
+					t.Fatal(err)
+				}
+				w := httptest.NewRecorder()
+				h.ServeHTTP(w, httptest.NewRequest(method, "/"+repo+"/manifests/"+ref, nil))
+				if w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), "UNAVAILABLE") {
+					t.Errorf("status=%d body=%s, want cache-read error", w.Code, w.Body.String())
+				}
+				if w.Header().Get("Content-Length") != "" {
+					t.Errorf("error declares manifest size: %v", w.Header())
+				}
+				if len(rec.events) != 1 || rec.events[0].Reason != "cache_read_error" || rec.events[0].Verdict != gate.VerdictError {
+					t.Errorf("events=%+v", rec.events)
+				}
+			})
+		}
+	}
+}
+
+func TestHandlerManifestHeadFailures(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		scanner stubScanner
+		av      stubAV
+		unknown bool
+		status  int
+		code    string
+	}{
+		{name: "cve", scanner: stubScanner{findings: []gate.CVEFinding{{ID: "CVE-1", Severity: gate.SeverityHigh}}}, status: http.StatusForbidden, code: "DENIED"},
+		{name: "malware", av: stubAV{infected: true}, status: http.StatusForbidden, code: "DENIED"},
+		{name: "scanner error", scanner: stubScanner{err: errors.New("scan unavailable")}, status: http.StatusBadGateway, code: "UNAVAILABLE"},
+		{name: "unknown manifest", unknown: true, status: http.StatusNotFound, code: "MANIFEST_UNKNOWN"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, repo, ref := newTestHandler(t, tc.scanner, tc.av, &recspy{})
+			if tc.unknown {
+				ref = "missing"
+			}
+			for range 2 {
+				w := httptest.NewRecorder()
+				h.ServeHTTP(w, httptest.NewRequest(http.MethodHead, "/"+repo+"/manifests/"+ref, nil))
+				if w.Code != tc.status || !strings.Contains(w.Body.String(), tc.code) {
+					t.Errorf("status=%d body=%s, want %d %s", w.Code, w.Body.String(), tc.status, tc.code)
+				}
+				if w.Header().Get("Content-Length") != "" {
+					t.Errorf("failure declares manifest length: %v", w.Header())
+				}
+			}
+		})
+	}
+}
+
 func TestHandlerManifestCacheHitRecordsCacheVerdict(t *testing.T) {
 	rec := &recspy{}
 	h, repo, ref := newTestHandler(t, stubScanner{}, stubAV{}, rec)
