@@ -136,13 +136,6 @@ func (h *Handler) serveManifest(w http.ResponseWriter, r *http.Request, pp Parse
 			h.cfg.Attest.remember(pp.Repo, body)
 		}
 	}
-	if r.Method == http.MethodHead {
-		w.WriteHeader(http.StatusOK)
-		if recordPass {
-			h.record(log, requestID, pp, passVerdict, passGate, passReason, http.StatusOK, start, func(ev *gate.Event) { ev.Version = displayVer })
-		}
-		return
-	}
 	// Open the cached manifest before writing any header so a cache-read
 	// failure can still emit the Docker error envelope (and a telemetry event).
 	f, err := os.Open(v.ManifestPath)
@@ -153,6 +146,22 @@ func (h *Handler) serveManifest(w http.ResponseWriter, r *http.Request, pp Parse
 		return
 	}
 	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil || !fi.Mode().IsRegular() {
+		log.Error().Err(err).Msg("cached manifest is not a readable regular file")
+		h.record(log, requestID, pp, gate.VerdictError, gate.GateImageScan, "cache_read_error", http.StatusInternalServerError, start, func(ev *gate.Event) { ev.Version = displayVer })
+		h.writeError(w, http.StatusInternalServerError, "UNAVAILABLE", "cache read error")
+		return
+	}
+	// Docker tag resolution requires HEAD to declare the full GET length.
+	w.Header().Set("Content-Length", strconv.FormatInt(fi.Size(), 10))
+	if r.Method == http.MethodHead {
+		w.WriteHeader(http.StatusOK)
+		if recordPass {
+			h.record(log, requestID, pp, passVerdict, passGate, passReason, http.StatusOK, start, func(ev *gate.Event) { ev.Version = displayVer })
+		}
+		return
+	}
 	w.WriteHeader(http.StatusOK)
 	if _, err := httpx.CopyWithWriteDeadline(w, f, httpx.DefaultWriteIdleTimeout); err != nil {
 		// Headers are already sent; can only log.
