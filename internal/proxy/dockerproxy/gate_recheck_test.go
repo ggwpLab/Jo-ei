@@ -47,7 +47,7 @@ func newRecheckGate(t *testing.T, sc ImageScanner, ttl time.Duration, c *fakeCac
 	g := newManifestGate(gateDeps{
 		adapter: adapter, scanner: sc, av: stubAV{},
 		filter: allowFilter{}, policy: findingPolicy{},
-		store: store, tags: newTagIndex(0), recheckTTL: ttl, logger: zerolog.Nop(),
+		store: store, tags: newTagIndex(0), recheckTTL: ttl, malwareTTL: ttl, logger: zerolog.Nop(),
 	})
 	return g, store, repo
 }
@@ -152,12 +152,57 @@ func TestGateRecheck_ExpiredBlockCascadesBlobs(t *testing.T) {
 	if err != nil || v.Allowed {
 		t.Fatalf("re-eval: v=%+v err=%v, want block", v, err)
 	}
-	if _, _, found := store.GetBlob("sha256:cfg"); found {
+	if _, found := store.GetBlob("sha256:cfg"); found {
 		t.Error("config blob must be cascade-evicted on re-check block")
 	}
-	if _, _, found := store.GetBlob("sha256:layer1"); found {
+	if _, found := store.GetBlob("sha256:layer1"); found {
 		t.Error("layer blob must be cascade-evicted on re-check block")
 	}
+}
+
+func TestGateRecheck_ExpiredLayerIsScannedAgain(t *testing.T) {
+	c := newFakeCache()
+	g, store, repo := newRecheckGate(t, stubScanner{}, time.Hour, c)
+	digest, _, err := g.Evaluate(t.Context(), repo, "latest")
+	require.NoError(t, err)
+	rewindVerdict(c, repo, digest, 2*time.Hour)
+	c.entries[blobRef("sha256:layer1").Key()].LastMalwareCheck = time.Now().Add(-2 * time.Hour)
+	g.av = stubAV{infected: true}
+	_, v, err := g.Evaluate(t.Context(), repo, digest)
+	require.NoError(t, err)
+	require.Equal(t, "malware", v.BlockedBy)
+	for _, blob := range []string{"sha256:cfg", "sha256:layer1"} {
+		_, found := store.GetBlob(blob)
+		require.False(t, found)
+	}
+}
+
+func TestGateRecheck_RepairsEvictedBlobEvenWithZeroTTL(t *testing.T) {
+	g, store, repo := newRecheckGate(t, stubScanner{}, 0, newFakeCache())
+	digest, _, err := g.Evaluate(t.Context(), repo, "latest")
+	require.NoError(t, err)
+	for _, ref := range []string{"latest", digest} {
+		require.NoError(t, store.InvalidateBlob("sha256:layer1"))
+		_, v, err := g.Evaluate(t.Context(), repo, ref)
+		require.NoError(t, err)
+		require.True(t, v.Allowed)
+		blob, found := store.GetBlob("sha256:layer1")
+		require.True(t, found && blob.ScanClean)
+		body, err := os.ReadFile(blob.ArtifactPath)
+		require.NoError(t, err)
+		require.Equal(t, "layerdata", string(body))
+	}
+	require.NoError(t, store.InvalidateBlob("sha256:cfg"))
+	g.scanner = errScanner{}
+	_, _, err = g.Evaluate(t.Context(), repo, digest)
+	require.Error(t, err, "an incomplete cache cannot serve as a stale fallback")
+
+	g.scanner = stubScanner{findings: []gate.CVEFinding{{ID: "CVE-1", Severity: gate.SeverityHigh}}}
+	_, v, err := g.Evaluate(t.Context(), repo, digest)
+	require.NoError(t, err)
+	require.False(t, v.Allowed)
+	_, found := store.GetBlob("sha256:layer1")
+	require.False(t, found, "a block during repair must evict the remaining layer")
 }
 
 func TestGateRecheck_ScanErrorServesStaleVerdict(t *testing.T) {

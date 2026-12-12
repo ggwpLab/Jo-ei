@@ -182,17 +182,17 @@ type gateResult struct {
 
 // evaluate runs the manifest gate. With ClientWait set it waits at most that
 // long; a non-nil pending channel means the gate is still working and will
-// deliver its result there. The gate then runs on a context detached from the
-// request, so the client hanging up after the 503 does not abort the scan its
-// retry will be served from. (A stopping server does not wait for it; the
+// deliver its result there. Both modes detach before fetching the manifest
+// so the client's disconnect cannot abort work needed by a retry.
+// (A stopping server does not wait for background work; the
 // temp files it leaves are removed at the next start.)
 func (h *Handler) evaluate(r *http.Request, pp ParsedPath) (res gateResult, pending <-chan gateResult) {
+	ctx := context.WithoutCancel(r.Context())
 	if h.cfg.ClientWait <= 0 {
-		d, v, err := h.cfg.Gate.Evaluate(r.Context(), pp.Repo, pp.Reference)
+		d, v, err := h.cfg.Gate.Evaluate(ctx, pp.Repo, pp.Reference)
 		return gateResult{d, v, err}, nil
 	}
 	ch := make(chan gateResult, 1)
-	ctx := context.WithoutCancel(r.Context())
 	go func() {
 		d, gv, gerr := h.cfg.Gate.Evaluate(ctx, pp.Repo, pp.Reference)
 		ch <- gateResult{d, gv, gerr}
@@ -294,18 +294,18 @@ func (h *Handler) displayVersion(pp ParsedPath, digest string) string {
 
 func (h *Handler) serveBlob(w http.ResponseWriter, r *http.Request, pp ParsedPath) {
 	log := logx.Logger(r.Context(), h.log).With().Str("package", pp.Repo).Str("digest", pp.Reference).Logger()
-	path, clean, found := h.cfg.Store.GetBlob(pp.Reference)
+	blob, found := h.cfg.Store.GetBlob(pp.Reference)
 	if !found && h.cfg.Attest != nil && h.cfg.Attest.has(pp.Repo, pp.Reference) {
 		h.serveAttestationBlob(w, r, pp, log)
 		return
 	}
-	if !found || !clean {
+	if !found || !h.cfg.Gate.canServeBlob(blob) {
 		h.writeError(w, http.StatusNotFound, "BLOB_UNKNOWN", "blob not available")
 		return
 	}
 	// Open before writing any header so a cache-read failure yields the Docker
 	// error envelope rather than a half-written 200.
-	f, err := os.Open(path) // #nosec G304 -- path comes from the verdict store, always inside the cache root
+	f, err := os.Open(blob.ArtifactPath) // #nosec G304 -- path comes from the verdict store, always inside the cache root
 	if err != nil {
 		log.Error().Err(err).Msg("opening cached blob")
 		h.writeError(w, http.StatusInternalServerError, "UNAVAILABLE", "cache read error")
@@ -418,6 +418,8 @@ type HandlerDeps struct {
 	// full gate on the next pull (0 = never expire). Wire min of the enabled
 	// per-gate TTLs.
 	RecheckTTL time.Duration
+	// MalwareTTL controls reuse of per-blob scans, including shared layers.
+	MalwareTTL time.Duration
 	// HTTPClient talks to the upstream registry. Optional; nil uses a private
 	// client with a 120s timeout. Pass a client whose transport caps per-host
 	// concurrency (shared with the other registries) to avoid 429 throttling.
@@ -443,7 +445,8 @@ func New(d HandlerDeps) http.Handler {
 	mgate := newManifestGate(gateDeps{
 		adapter: adapter, scanner: d.Scanner, av: d.AV,
 		filter: d.Filter, policy: d.Policy, store: store, tags: tags,
-		maxLayerBytes: d.MaxLayerBytes, recheckTTL: d.RecheckTTL, tempDir: d.TempDir, logger: d.Logger,
+		maxLayerBytes: d.MaxLayerBytes, recheckTTL: d.RecheckTTL, malwareTTL: d.MalwareTTL,
+		tempDir: d.TempDir, logger: d.Logger,
 	})
 	return NewHandler(Config{Adapter: adapter, Gate: mgate, Store: store, Tags: tags, Attest: newAttestationBlobs(0), Recorder: d.Recorder, Logger: d.Logger, Throttles: d.Throttles, ClientWait: d.ClientWait})
 }

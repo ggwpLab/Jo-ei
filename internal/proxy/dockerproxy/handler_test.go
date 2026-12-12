@@ -64,6 +64,36 @@ func newTestHandlerWithLogger(t *testing.T, sc ImageScanner, av gate.AVScanner, 
 	return h, repo, ref
 }
 
+func TestHandlerColdPullWithoutAV(t *testing.T) {
+	h, repo, tag := newTestHandler(t, stubScanner{}, nil, &recspy{})
+	for _, path := range []string{"manifests/" + tag, "blobs/sha256:cfg", "blobs/sha256:layer1"} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/"+repo+"/"+path, nil))
+		if w.Code != http.StatusOK || w.Body.Len() == 0 {
+			t.Fatalf("%s: %d %s", path, w.Code, w.Body)
+		}
+	}
+	h.cfg.Gate.av = stubAV{infected: true}
+	for _, path := range []string{"blobs/sha256:layer1", "manifests/" + tag} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/"+repo+"/"+path, nil))
+		if w.Code == http.StatusOK {
+			t.Fatalf("served %s without AV after enabling it", path)
+		}
+	}
+}
+
+func TestHandlerZeroWaitFinishesAfterDisconnect(t *testing.T) {
+	h, repo, tag := newTestHandler(t, stubScanner{}, stubAV{}, &recspy{})
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequestWithContext(ctx, http.MethodGet, "/"+repo+"/manifests/"+tag, nil))
+	if _, _, found := h.cfg.Store.GetImageVerdict(repo, "sha256:img"); !found {
+		t.Fatalf("manifest missing after disconnect: %d %s", w.Code, w.Body)
+	}
+}
+
 func TestHandlerPing(t *testing.T) {
 	h, _, _ := newTestHandler(t, stubScanner{}, stubAV{}, &recspy{})
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
@@ -175,6 +205,10 @@ func TestHandlerManifestCacheReadFailure(t *testing.T) {
 			t.Run(fmt.Sprintf("%s/missing=%t", method, missing), func(t *testing.T) {
 				rec := &recspy{}
 				h, repo, ref := newTestHandler(t, stubScanner{}, stubAV{}, rec)
+				// Seed dependencies so the gate reaches the cached manifest read.
+				if _, _, err := h.cfg.Gate.Evaluate(t.Context(), repo, ref); err != nil {
+					t.Fatal(err)
+				}
 				path := t.TempDir()
 				if missing {
 					path = filepath.Join(path, "missing-manifest")

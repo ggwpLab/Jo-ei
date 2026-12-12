@@ -25,13 +25,12 @@ func imageRefKey(repo, digest string) *gate.PackageRef {
 	return &gate.PackageRef{Ecosystem: "docker", Name: repo, Version: digest}
 }
 
-// GetBlob returns the cached path and clean flag for a layer/config blob.
-func (v *verdictStore) GetBlob(digest string) (string, bool, bool) {
-	e, ok := v.c.Get(blobRef(digest))
-	if !ok {
-		return "", false, false
-	}
-	return e.ArtifactPath, e.ScanClean, true
+// Blobs downloaded without AV must be checked before use if AV is enabled.
+const blobWithoutAV = "av_disabled"
+
+// GetBlob returns a layer/config blob and its scan metadata.
+func (v *verdictStore) GetBlob(digest string) (*cache.CacheEntry, bool) {
+	return v.c.Get(blobRef(digest))
 }
 
 // PutBlob stores a blob body with its ClamAV clean verdict.

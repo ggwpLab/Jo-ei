@@ -12,6 +12,7 @@ import (
 	"github.com/rs/zerolog"
 	"golang.org/x/sync/singleflight"
 
+	"github.com/ggwpLab/Jo-ei/internal/cache"
 	"github.com/ggwpLab/Jo-ei/internal/gate"
 	"github.com/ggwpLab/Jo-ei/internal/logx"
 	"github.com/ggwpLab/Jo-ei/internal/upstream"
@@ -70,6 +71,7 @@ type gateDeps struct {
 	// recheckTTL: a cached verdict older than this is re-evaluated by the full
 	// gate before being trusted (min of the enabled per-gate TTLs; 0 = never).
 	recheckTTL time.Duration
+	malwareTTL time.Duration
 	// tempDir holds layers and manifests while they are checked ("" =
 	// os.TempDir()).
 	tempDir string
@@ -122,23 +124,11 @@ func (g *manifestGate) Evaluate(ctx context.Context, repo, ref string) (string, 
 	// evaluation exactly as in the post-fetch check below.
 	var offlineStale *GateVerdict
 	if isDigestRef(ref) {
-		if v, checkedAt, found := g.store.GetImageVerdict(repo, ref); found && !isStaleSupplyBlock(v.Allowed, v.Reason) {
-			if v.Allowed {
-				v.ContentType = manifestMediaType(v.ManifestPath)
-				if v.ContentType == "" {
-					v.ManifestPath = ""
-				}
-			}
-			fresh := g.recheckTTL <= 0 || time.Since(checkedAt) <= g.recheckTTL
-			servable := !v.Allowed || v.ManifestPath != "" // blocks need no body; serves do
-			switch {
-			case fresh && servable:
+		if v, fresh, ok := g.cachedVerdict(repo, ref, nil, ""); ok {
+			if fresh {
 				return ref, v, nil
-			case !fresh && servable:
-				offlineStale = &v // FetchManifest failure below serves this
 			}
-			// fresh && !servable (body missing or untyped): fall through to
-			// the fetch path — never serve with a guessed content type.
+			offlineStale = &v
 		}
 	}
 
@@ -181,14 +171,12 @@ func (g *manifestGate) Evaluate(ctx context.Context, repo, ref string) (string, 
 	// down) falls back to serving it — mirroring the package path's serve-stale
 	// rule — instead of failing the pull. nil when there was no cached verdict.
 	var staleVerdict *GateVerdict
-	if v, checkedAt, found := g.store.GetImageVerdict(repo, digest); found && !isStaleSupplyBlock(v.Allowed, v.Reason) {
-		if v.Allowed {
-			v.ContentType = contentType
+	cached, fresh, usable := g.cachedVerdict(repo, digest, manifestBody, contentType)
+	if usable {
+		if fresh {
+			return digest, cached, nil
 		}
-		if g.recheckTTL <= 0 || time.Since(checkedAt) <= g.recheckTTL {
-			return digest, v, nil
-		}
-		staleVerdict = &v
+		staleVerdict = &cached
 		g.log(ctx).Debug().Str("package", repo).Str("digest", digest).
 			Msg("cached verdict expired; re-running the gate")
 	}
@@ -213,12 +201,10 @@ func (g *manifestGate) Evaluate(ctx context.Context, repo, ref string) (string, 
 	// Coalesce the scan pipeline per digest. The leader's ref labels the
 	// policy lookups for every waiter (refs for one digest differ only
 	// between a tag and its digest form; docker allow/deny entries are
-	// repo-level in practice). staleVerdict's presence (not its value)
-	// decides the blob cascade, and all concurrent waiters observe the same
-	// cached-entry state, so the leader's flag is shared safely. WithoutCancel:
-	// a disconnecting leader must not cancel the flight for the others.
+	// repo-level in practice). Even a partial cache needs cascade eviction
+	// on a new block, although it cannot serve as a stale fallback.
 	flightCtx := context.WithoutCancel(ctx)
-	cascadeOnBlock := staleVerdict != nil
+	cascadeOnBlock := cached.FromCache
 	res, err, _ := g.flights.Do(repo+"@"+digest, func() (any, error) {
 		v, perr := g.runPipeline(flightCtx, repo, ref, digest, manifestBody, contentType, cascadeOnBlock)
 		if perr != nil {
@@ -235,7 +221,7 @@ func (g *manifestGate) Evaluate(ctx context.Context, repo, ref string) (string, 
 // runPipeline is the gate's scan pipeline for one concrete image manifest:
 // supply-chain check, Trivy+policy, ClamAV over config+layers, verdict store
 // write. Runs once per coalesced flight. cascadeOnBlock evicts the image's
-// blobs when a previously cached (now expired) verdict turns into a block.
+// blobs when a previously cached verdict turns into a block.
 func (g *manifestGate) runPipeline(ctx context.Context, repo, ref, digest string, manifestBody []byte, contentType string, cascadeOnBlock bool) (GateVerdict, error) {
 	pkgRef := &gate.PackageRef{Ecosystem: "docker", Name: repo, Version: ref}
 
@@ -285,35 +271,29 @@ func (g *manifestGate) runPipeline(ctx context.Context, repo, ref, digest string
 		}
 	}
 
-	// 3. ClamAV over the config blob and each layer (fail-closed on oversize /
-	// infection / error). The config blob is included so that subsequent
-	// GET /v2/<repo>/blobs/<configDigest> requests are served from cache;
-	// scanLayer is cache-aware, so the small double-fetch of the config is
-	// acceptable.
-	if g.av != nil {
-		blobs := layers
-		if configDigest != "" {
-			blobs = append([]string{configDigest}, layers...)
+	// 3. Cache every blob needed by a pull, scanning it when AV is enabled.
+	blobs := layers
+	if configDigest != "" {
+		blobs = append([]string{configDigest}, layers...)
+	}
+	for _, b := range blobs {
+		outcome, scanErr := g.scanLayer(ctx, repo, b)
+		if scanErr != nil {
+			return GateVerdict{}, scanErr
 		}
-		for _, b := range blobs {
-			outcome, scanErr := g.scanLayer(ctx, repo, b)
-			if scanErr != nil {
-				return GateVerdict{}, scanErr
+		if outcome == layerIncomplete {
+			// Blocked, but neither cached nor cascaded: nothing was found,
+			// and the next pull should scan again (for example once the
+			// engine's limits are raised).
+			return GateVerdict{Allowed: false, Reason: gate.ReasonScanIncomplete, BlockedBy: gate.ReasonScanIncomplete}, nil
+		}
+		if outcome == layerInfected {
+			v := GateVerdict{Allowed: false, Reason: "malware_found", BlockedBy: "malware"}
+			_ = g.cacheVerdict(ctx, repo, digest, manifestBody, v)
+			if cascadeOnBlock {
+				g.evictBlobs(ctx, manifestBody)
 			}
-			if outcome == layerIncomplete {
-				// Blocked, but neither cached nor cascaded: nothing was found,
-				// and the next pull should scan again (for example once the
-				// engine's limits are raised).
-				return GateVerdict{Allowed: false, Reason: gate.ReasonScanIncomplete, BlockedBy: gate.ReasonScanIncomplete}, nil
-			}
-			if outcome == layerInfected {
-				v := GateVerdict{Allowed: false, Reason: "malware_found", BlockedBy: "malware"}
-				_ = g.cacheVerdict(ctx, repo, digest, manifestBody, v)
-				if cascadeOnBlock {
-					g.evictBlobs(ctx, manifestBody)
-				}
-				return v, nil
-			}
+			return v, nil
 		}
 	}
 
@@ -342,10 +322,6 @@ func (g *manifestGate) passthrough(ctx context.Context, repo, digest string, man
 	return digest, v, nil
 }
 
-// scanLayer downloads a layer (unless cached clean), enforces the size limit,
-// runs the AV scanner, and caches the per-blob verdict. Returns infected=true on
-// a malware hit or an oversized layer (fail-closed). An error means the layer
-// could not be checked (handler fails closed with 5xx).
 // layerOutcome is scanLayer's verdict for one blob.
 type layerOutcome int
 
@@ -356,11 +332,14 @@ const (
 )
 
 func (g *manifestGate) scanLayer(ctx context.Context, repo, digest string) (layerOutcome, error) {
-	if _, clean, found := g.store.GetBlob(digest); found {
-		if clean {
+	if blob, found := g.store.GetBlob(digest); found {
+		if !blob.ScanClean {
+			return layerInfected, nil
+		}
+		if g.canServeBlob(blob) && !g.blobExpired(blob) {
 			return layerClean, nil
 		}
-		return layerInfected, nil
+		return g.checkBlob(ctx, digest, blob.ArtifactPath, blob.ScanJSON != blobWithoutAV)
 	}
 	rc, size, err := g.adapter.FetchBlob(ctx, repo, digest)
 	if err != nil {
@@ -397,7 +376,15 @@ func (g *manifestGate) scanLayer(ctx context.Context, repo, digest string) (laye
 		return layerInfected, nil
 	}
 
-	res, err := g.av.Scan(ctx, tmpPath)
+	if g.av == nil {
+		return layerClean, g.store.c.Put(blobRef(digest), tmpPath, true, blobWithoutAV)
+	}
+	return g.checkBlob(ctx, digest, tmpPath, false)
+}
+
+// A clean recheck only advances the timestamp, avoiding a copy of the layer.
+func (g *manifestGate) checkBlob(ctx context.Context, digest, path string, recheck bool) (layerOutcome, error) {
+	res, err := g.av.Scan(ctx, path)
 	if err != nil {
 		return layerClean, fmt.Errorf("AV scanning layer %s: %w", digest, err)
 	}
@@ -406,13 +393,18 @@ func (g *manifestGate) scanLayer(ctx context.Context, repo, digest string) (laye
 			Msg("layer scan incomplete; blocking image")
 		return layerIncomplete, nil
 	}
-	if err := g.store.PutBlob(digest, tmpPath, res.Clean); err != nil {
+	if !res.Clean {
+		// A positive result must block even if writing the cache fails.
+		_ = g.store.PutBlob(digest, os.DevNull, false)
+		return layerInfected, nil
+	}
+	if recheck {
+		return layerClean, g.store.c.MarkMalwareChecked(blobRef(digest), time.Now())
+	}
+	if err := g.store.PutBlob(digest, path, true); err != nil {
 		return layerClean, fmt.Errorf("caching layer %s: %w", digest, err)
 	}
-	if res.Clean {
-		return layerClean, nil
-	}
-	return layerInfected, nil
+	return layerClean, nil
 }
 
 // cacheVerdict writes the manifest body + verdict to the store under the digest.
@@ -456,6 +448,14 @@ func (g *manifestGate) staleOr(ctx context.Context, digest string, stale *GateVe
 // re-checked image that turned bad does not keep serving its bytes on direct
 // blob requests. Best-effort: parse failures evict nothing.
 func (g *manifestGate) evictBlobs(ctx context.Context, manifestBody []byte) {
+	for _, d := range manifestBlobs(manifestBody) {
+		if err := g.store.InvalidateBlob(d); err != nil {
+			g.log(ctx).Warn().Err(err).Str("digest", d).Msg("cascade-evicting blob")
+		}
+	}
+}
+
+func manifestBlobs(body []byte) []string {
 	var m struct {
 		Config struct {
 			Digest string `json:"digest"`
@@ -464,8 +464,8 @@ func (g *manifestGate) evictBlobs(ctx context.Context, manifestBody []byte) {
 			Digest string `json:"digest"`
 		} `json:"layers"`
 	}
-	if err := json.Unmarshal(manifestBody, &m); err != nil {
-		return
+	if err := json.Unmarshal(body, &m); err != nil {
+		return nil
 	}
 	digests := make([]string, 0, len(m.Layers)+1)
 	if m.Config.Digest != "" {
@@ -476,29 +476,59 @@ func (g *manifestGate) evictBlobs(ctx context.Context, manifestBody []byte) {
 			digests = append(digests, l.Digest)
 		}
 	}
-	for _, d := range digests {
-		if err := g.store.InvalidateBlob(d); err != nil {
-			g.log(ctx).Warn().Err(err).Str("digest", d).Msg("cascade-evicting blob")
-		}
-	}
+	return digests
 }
 
-// manifestMediaType reads a stored manifest body and returns its top-level
-// mediaType, or "" when the file is unreadable or the field is absent (some
-// OCI manifests omit it). Callers must not serve a manifest with a guessed
-// content type — "" means "fetch instead".
-func manifestMediaType(path string) string {
-	body, err := os.ReadFile(path) // #nosec G304 G703 -- path comes from the verdict store, inside the cache root
-	if err != nil {
-		return ""
+// cachedVerdict only permits stale fallback for complete pulls. A missing
+// blob, or one never scanned by a now-enabled AV, requires the full gate.
+func (g *manifestGate) cachedVerdict(repo, digest string, body []byte, contentType string) (v GateVerdict, fresh, usable bool) {
+	v, checkedAt, found := g.store.GetImageVerdict(repo, digest)
+	if !found || isStaleSupplyBlock(v.Allowed, v.Reason) {
+		return GateVerdict{}, false, false
 	}
-	var m struct {
-		MediaType string `json:"mediaType"`
+	fresh = g.recheckTTL <= 0 || time.Since(checkedAt) <= g.recheckTTL
+	if !v.Allowed {
+		return v, fresh, true
 	}
-	if err := json.Unmarshal(body, &m); err != nil {
-		return ""
+	if body == nil {
+		// By digest we can skip resolution only with a known media type.
+		var err error
+		body, err = os.ReadFile(v.ManifestPath) // #nosec G304 G703 -- cache-owned path
+		var m struct {
+			MediaType string `json:"mediaType"`
+		}
+		if err != nil || json.Unmarshal(body, &m) != nil || m.MediaType == "" {
+			return GateVerdict{}, false, false
+		}
+		contentType = m.MediaType
 	}
-	return m.MediaType
+	v.ContentType = contentType
+	if v.Passthrough {
+		return v, fresh, true
+	}
+	digests := manifestBlobs(body)
+	if digests == nil {
+		return v, false, false
+	}
+	for _, d := range digests {
+		blob, ok := g.store.c.Peek(blobRef(d))
+		if !ok || !g.canServeBlob(blob) {
+			return v, false, false
+		}
+		// A shared layer may have been checked before this image.
+		if g.blobExpired(blob) {
+			fresh = false
+		}
+	}
+	return v, fresh, true
+}
+
+func (g *manifestGate) canServeBlob(blob *cache.CacheEntry) bool {
+	return blob.ScanClean && (g.av == nil || blob.ScanJSON != blobWithoutAV)
+}
+
+func (g *manifestGate) blobExpired(blob *cache.CacheEntry) bool {
+	return g.av != nil && g.malwareTTL > 0 && time.Since(blob.LastMalwareCheck) > g.malwareTTL
 }
 
 // isStaleSupplyBlock reports whether a cached verdict is a supply-chain block.

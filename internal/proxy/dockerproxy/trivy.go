@@ -77,6 +77,12 @@ type trivyReport struct {
 			Title           string                     `json:"Title"`
 			CVSS            map[string]json.RawMessage `json:"CVSS"`
 		} `json:"Vulnerabilities"`
+		// Exclude Match and Code: they may contain the secret itself.
+		Secrets []struct {
+			RuleID   string `json:"RuleID"`
+			Severity string `json:"Severity"`
+			Title    string `json:"Title"`
+		} `json:"Secrets"`
 	} `json:"Results"`
 }
 
@@ -109,6 +115,13 @@ func (s *TrivyScanner) ScanImage(ctx context.Context, imageRef string) (*ImageSc
 				Severity: gate.ParseSeverity(v.Severity),
 				Summary:  v.Title,
 				Score:    score, ScoreKnown: known,
+			})
+		}
+		for _, secret := range r.Secrets {
+			findings = append(findings, gate.CVEFinding{
+				ID:       secret.RuleID,
+				Severity: gate.ParseSeverity(secret.Severity),
+				Summary:  secret.Title,
 			})
 		}
 	}

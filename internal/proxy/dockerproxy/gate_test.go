@@ -435,7 +435,7 @@ func TestGateIncompleteScanBlocksWithoutCaching(t *testing.T) {
 	if _, _, found := store.GetImageVerdict(repo, digest); found {
 		t.Error("an incomplete scan must not be cached as an image verdict")
 	}
-	if _, _, found := store.GetBlob("sha256:layer1"); found {
+	if _, found := store.GetBlob("sha256:layer1"); found {
 		t.Error("an incomplete scan must not be cached as a blob verdict")
 	}
 }
