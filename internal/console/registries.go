@@ -74,7 +74,7 @@ func (s *server) putRegistries(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	if field, msg := validateRegistries(in.Registries); field != "" {
+	if field, msg := validateRegistries(in.Registries, s.cfg.ImageScanEnabled); field != "" {
 		s.writeJSON(w, r, http.StatusBadRequest, map[string]any{
 			"error": "invalid_registries", "field": field, "message": msg,
 		})
@@ -206,7 +206,7 @@ func unmaskRegistries(in, stored []RegistryInfo) (field, msg string) {
 
 // validateRegistries checks the PUT payload. It returns ("","") when valid,
 // otherwise the offending field and a message.
-func validateRegistries(in []RegistryInfo) (field, msg string) {
+func validateRegistries(in []RegistryInfo, imageScan bool) (field, msg string) {
 	seen := map[string]bool{}
 	for _, r := range in {
 		if !slices.Contains(knownEcos, r.Ecosystem) {
@@ -220,9 +220,13 @@ func validateRegistries(in []RegistryInfo) (field, msg string) {
 	if len(seen) != len(knownEcos) {
 		return "registries", fmt.Sprintf("must list all %d ecosystems", len(knownEcos))
 	}
+	servable := false
 	for _, r := range in {
 		if !r.Enabled {
 			continue
+		}
+		if r.Ecosystem != "docker" || imageScan {
+			servable = true
 		}
 		if len(r.Upstreams) == 0 {
 			return r.Ecosystem, "an enabled registry needs at least one upstream"
@@ -233,6 +237,9 @@ func validateRegistries(in []RegistryInfo) (field, msg string) {
 				return r.Ecosystem, fmt.Sprintf("upstream %q must be an http(s) URL", u)
 			}
 		}
+	}
+	if !servable {
+		return "registries", "enable at least one registry that can be served (Docker requires image_scan)"
 	}
 	return "", ""
 }

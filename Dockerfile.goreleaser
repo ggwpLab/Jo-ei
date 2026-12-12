@@ -10,7 +10,8 @@ FROM busybox:1.38 AS dirs
 RUN mkdir -p /cache /db && chown 65532:65532 /cache /db
 
 FROM gcr.io/distroless/static:nonroot
-COPY jo-ei /jo-ei
+ARG TARGETPLATFORM
+COPY ${TARGETPLATFORM}/jo-ei /jo-ei
 COPY --from=trivy /usr/local/bin/trivy /usr/local/bin/trivy
 COPY config.yaml /etc/jo-ei/config.yaml
 COPY --from=dirs --chown=65532:65532 /cache /var/cache/jo-ei

@@ -83,6 +83,7 @@ func buildProxyRoutes(cfg *config.Config, shared sharedDeps, sc scanners, up ups
 			HTTPClient:    up.docker,
 			Throttles:     up.breaker,
 			RecheckTTL:    minEnabledTTL(shared.cveRecheckTTL, shared.malwareRecheckTTL),
+			MalwareTTL:    shared.malwareRecheckTTL,
 			TempDir:       shared.tempDir,
 			ClientWait:    time.Duration(cfg.ImageScan.ClientWaitSeconds) * time.Second,
 		})

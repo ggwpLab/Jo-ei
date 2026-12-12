@@ -43,49 +43,29 @@ checksum:
 changelog:
   disable: true
 
-dockers:
-  - id: amd64
-    use: buildx
-    goos: linux
-    goarch: amd64
+dockers_v2:
+  - &image
+    id: multiarch
     dockerfile: Dockerfile.goreleaser
-    image_templates:
-      - ghcr.io/ggwplab/jo-ei:{{ .Version }}-amd64
-    build_flag_templates:
-      - --platform=linux/amd64
-      - --label=org.opencontainers.image.title={{ .ProjectName }}
-      - --label=org.opencontainers.image.description=Transparent supply chain security proxy for package registries and Docker images
-      - --label=org.opencontainers.image.source=https://github.com/ggwpLab/Jo-ei
-      - --label=org.opencontainers.image.version={{ .Version }}
-      - --label=org.opencontainers.image.revision={{ .FullCommit }}
-      - --label=org.opencontainers.image.licenses=MIT
-    extra_files:
-      - config.yaml
-  - id: arm64
-    use: buildx
-    goos: linux
-    goarch: arm64
-    dockerfile: Dockerfile.goreleaser
-    image_templates:
-      - ghcr.io/ggwplab/jo-ei:{{ .Version }}-arm64
-    build_flag_templates:
-      - --platform=linux/arm64
-      - --label=org.opencontainers.image.title={{ .ProjectName }}
-      - --label=org.opencontainers.image.description=Transparent supply chain security proxy for package registries and Docker images
-      - --label=org.opencontainers.image.source=https://github.com/ggwpLab/Jo-ei
-      - --label=org.opencontainers.image.version={{ .Version }}
-      - --label=org.opencontainers.image.revision={{ .FullCommit }}
-      - --label=org.opencontainers.image.licenses=MIT
-    extra_files:
-      - config.yaml
-
-docker_manifests:
-  - name_template: ghcr.io/ggwplab/jo-ei:{{ .Version }}
-    image_templates:
-      - ghcr.io/ggwplab/jo-ei:{{ .Version }}-amd64
-      - ghcr.io/ggwplab/jo-ei:{{ .Version }}-arm64
-  - name_template: ghcr.io/ggwplab/jo-ei:latest
-    image_templates:
-      - ghcr.io/ggwplab/jo-ei:{{ .Version }}-amd64
-      - ghcr.io/ggwplab/jo-ei:{{ .Version }}-arm64
+    images: [ghcr.io/ggwplab/jo-ei]
+    tags: ["{{ .Version }}", latest]
+    platforms: [linux/amd64, linux/arm64]
+    extra_files: [config.yaml]
+    sbom: false
+    labels:
+      org.opencontainers.image.title: "{{ .ProjectName }}"
+      org.opencontainers.image.description: Transparent supply chain security proxy for package registries and Docker images
+      org.opencontainers.image.source: https://github.com/ggwpLab/Jo-ei
+      org.opencontainers.image.version: "{{ .Version }}"
+      org.opencontainers.image.revision: "{{ .FullCommit }}"
+      org.opencontainers.image.licenses: MIT
+  # Preserve the architecture-specific tags used by pinned deployments.
+  - <<: *image
+    id: amd64
+    tags: ["{{ .Version }}-amd64"]
+    platforms: [linux/amd64]
+  - <<: *image
+    id: arm64
+    tags: ["{{ .Version }}-arm64"]
+    platforms: [linux/arm64]
 

@@ -74,6 +74,15 @@ func (lc *LocalCache) artifactPath(ref *gate.PackageRef) string {
 
 // Get returns a cached entry, or (nil, false) on miss.
 func (lc *LocalCache) Get(ref *gate.PackageRef) (*CacheEntry, bool) {
+	return lc.lookup(ref, true)
+}
+
+// Peek verifies presence without extending the artifact's LRU lifetime.
+func (lc *LocalCache) Peek(ref *gate.PackageRef) (*CacheEntry, bool) {
+	return lc.lookup(ref, false)
+}
+
+func (lc *LocalCache) lookup(ref *gate.PackageRef, recordHit bool) (*CacheEntry, bool) {
 	entry, rowID, found := lc.index.GetWithID(ref)
 	if !found {
 		return nil, false
@@ -85,7 +94,9 @@ func (lc *LocalCache) Get(ref *gate.PackageRef) (*CacheEntry, bool) {
 		return nil, false
 	}
 
-	lc.usage.record(rowID, time.Now())
+	if recordHit {
+		lc.usage.record(rowID, time.Now())
+	}
 	return entry, true
 }
 

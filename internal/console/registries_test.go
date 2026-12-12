@@ -149,6 +149,24 @@ func TestPutRegistries_UnknownEcoRejected(t *testing.T) {
 	assert.Equal(t, "registries", e.Field)
 }
 
+func TestPutRegistries_RequiresServableRegistry(t *testing.T) {
+	running := allSix(false)
+	fs := &fakeRegStore{regs: running, ok: true}
+	srv := regHandler(t, fs, running, false)
+	for _, docker := range []bool{false, true} {
+		edited := allSix(docker)
+		edited[0].Enabled = false
+		resp, body := putRegistries(t, srv.URL, edited)
+		require.Equal(t, http.StatusBadRequest, resp.StatusCode, string(body))
+		require.Equal(t, running, fs.regs)
+	}
+	dockerOnly := allSix(true)
+	dockerOnly[0].Enabled = false
+	resp, body := putRegistries(t, regHandler(t, fs, running, true).URL, dockerOnly)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	require.Equal(t, dockerOnly, fs.regs)
+}
+
 func TestPutRegistries_DockerWithoutImageScanWarns(t *testing.T) {
 	running := allSix(false)
 	fs := &fakeRegStore{regs: running, ok: true}

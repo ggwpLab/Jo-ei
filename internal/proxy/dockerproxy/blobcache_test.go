@@ -24,6 +24,8 @@ type fakeCache struct {
 
 func newFakeCache() *fakeCache { return &fakeCache{entries: map[string]*cache.CacheEntry{}} }
 
+func (f *fakeCache) Peek(ref *gate.PackageRef) (*cache.CacheEntry, bool) { return f.Get(ref) }
+
 // Get returns a shallow copy of the stored entry, mirroring the production
 // cache (which builds a fresh entry per Get). Returning the map's own pointer
 // would let every concurrent caller alias one struct, so a follower's
@@ -107,15 +109,15 @@ func TestVerdictStoreBlobRoundTrip(t *testing.T) {
 	}
 	vs := newVerdictStore(newFakeCache())
 
-	if _, _, found := vs.GetBlob("sha256:l1"); found {
+	if _, found := vs.GetBlob("sha256:l1"); found {
 		t.Fatal("blob should be absent initially")
 	}
 	if err := vs.PutBlob("sha256:l1", tmp, true); err != nil {
 		t.Fatalf("PutBlob: %v", err)
 	}
-	_, clean, found := vs.GetBlob("sha256:l1")
-	if !found || !clean {
-		t.Errorf("GetBlob = found:%v clean:%v", found, clean)
+	blob, found := vs.GetBlob("sha256:l1")
+	if !found || !blob.ScanClean {
+		t.Errorf("GetBlob = found:%v blob:%+v", found, blob)
 	}
 }
 

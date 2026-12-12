@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/ggwpLab/Jo-ei/internal/gate"
 )
 
@@ -64,6 +66,17 @@ func TestTrivyScannerParsesFindings(t *testing.T) {
 	if res.Findings[0].Score != 9.8 {
 		t.Errorf("CVSS score=%v, want 9.8", res.Findings[0].Score)
 	}
+}
+
+func TestTrivyScannerSecretOnly(t *testing.T) {
+	run := func(context.Context, string, ...string) ([]byte, error) {
+		return []byte(`{"Results":[{"Secrets":[{"RuleID":"example","Severity":"HIGH","Title":"Example key","Match":"private text"}]}]}`), nil
+	}
+	s := NewTrivyScannerWithRunner("http://trivy:4954", "", time.Second, run)
+	res, err := s.ScanImage(t.Context(), "example/app@sha256:x")
+	want := gate.CVEFinding{ID: "example", Severity: gate.SeverityHigh, Summary: "Example key"}
+	require.NoError(t, err)
+	require.Equal(t, []gate.CVEFinding{want}, res.Findings)
 }
 
 func TestTrivyScannerFailClosedOnError(t *testing.T) {

@@ -50,6 +50,8 @@ type CacheStats struct {
 type Cache interface {
 	// Get returns the cached entry for ref, or (nil, false) on miss.
 	Get(ref *gate.PackageRef) (*CacheEntry, bool)
+	// Peek checks a dependency without counting it as a client cache hit.
+	Peek(ref *gate.PackageRef) (*CacheEntry, bool)
 	// Put copies the artifact at tmpPath into the cache store and records the scan result.
 	Put(ref *gate.PackageRef, tmpPath string, scanClean bool, scanJSON string) error
 	// Invalidate removes the cached entry and its artifact file for ref.

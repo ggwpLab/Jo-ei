@@ -12,6 +12,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Docker manifest HEAD responses declare the same Content-Length as GET,
   restoring Docker tag pulls. Unavailable cached manifests return an error
   before either method reports success.
+- Docker pulls apply the severity threshold to Trivy secret findings and
+  rescan cached blobs when their malware checks expire.
+- Docker pulls cache config and layers even without a malware scanner, rebuild
+  missing blobs on the next manifest request, and finish accepted scans after
+  a disconnect even when `image_scan.client_wait_seconds` is zero.
+- The console rejects registry settings that would leave the proxy without
+  any working routes after restart.
+
+### Changed
+
+- Release images use GoReleaser `dockers_v2` with the same multi-platform
+  and architecture-specific tags.
 
 ## [1.2.0] - 2026-12-04
 
