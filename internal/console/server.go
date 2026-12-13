@@ -300,6 +300,12 @@ func (s *server) requests(w http.ResponseWriter, r *http.Request) {
 		cursor = c
 	}
 
+	var scanning []eventJSON
+	if cursor.Zero() && verdict == "" && text == "" && s.cfg.Broadcaster != nil {
+		for _, ev := range s.cfg.Broadcaster.Scans() {
+			scanning = append(scanning, toEventJSON(ev))
+		}
+	}
 	events, next := s.cfg.Store.Page(r.Context(), verdict, text, cursor, limit)
 	out := make([]eventJSON, 0, len(events))
 	for _, ev := range events {
@@ -307,6 +313,7 @@ func (s *server) requests(w http.ResponseWriter, r *http.Request) {
 	}
 	s.writeJSON(w, r, http.StatusOK, map[string]any{
 		"requests":    out,
+		"scanning":    scanning,
 		"next_cursor": encodeCursor(next),
 	})
 }

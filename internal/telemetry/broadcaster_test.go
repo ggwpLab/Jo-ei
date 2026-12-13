@@ -64,6 +64,23 @@ func TestBroadcasterSlowSubscriberLosesEventsWithoutBlocking(t *testing.T) {
 	assert.LessOrEqual(t, len(ch), 16, "slow subscriber only buffers up to its channel depth")
 }
 
+func TestScanProgressIsLiveOnly(t *testing.T) {
+	b := telemetry.NewBroadcaster()
+	ch, cancel := b.Subscribe()
+	defer cancel()
+	progress := evt("slow", "SCANNING", gate.GateImageScan, "scan_in_progress")
+	done := b.TrackScan(progress)
+	require.Equal(t, []gate.Event{progress}, b.Scans())
+	select {
+	case got := <-ch:
+		require.Equal(t, progress, got)
+	default:
+		t.Fatal("progress was not streamed")
+	}
+	done()
+	require.Empty(t, b.Scans())
+}
+
 func TestHubRecordsAndPublishes(t *testing.T) {
 	store := newStore(t)
 	b := telemetry.NewBroadcaster()

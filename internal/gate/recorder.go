@@ -7,10 +7,11 @@ import (
 
 // Verdict values recorded for an intercepted request.
 const (
-	VerdictPass  = "PASS"
-	VerdictCache = "CACHE"
-	VerdictBlock = "BLOCK"
-	VerdictError = "ERROR"
+	VerdictPass     = "PASS"
+	VerdictCache    = "CACHE"
+	VerdictBlock    = "BLOCK"
+	VerdictError    = "ERROR"
+	VerdictScanning = "SCANNING" // live progress only
 )
 
 // Gate identifiers. For BLOCK events: the gate that blocked. For ERROR
@@ -32,7 +33,7 @@ type Event struct {
 	Ecosystem  string
 	Package    string
 	Version    string
-	Verdict    string // PASS | CACHE | BLOCK | ERROR
+	Verdict    string // PASS | CACHE | BLOCK | ERROR | SCANNING
 	Gate       string // cache | supply | cve | malware
 	LatencyMS  int64
 	HTTPStatus int

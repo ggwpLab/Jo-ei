@@ -170,7 +170,10 @@
 
   /* Convert a wire event into the row shape the screens render. */
   function reviveEvent(e) {
-    const r = { ...e, ts: new Date(e.ts) };
+    const r = { ...e, ts: new Date(e.ts), rowKey: `${e.request_id}:${e.ts}:${e.verdict}` };
+    // Date truncates the nanosecond timestamps used for history ordering.
+    const fraction = /\.(\d+)/.exec(e.ts);
+    r.subms = fraction ? Number(fraction[1].padEnd(9, "0").slice(3)) : 0;
     r.source = e.source || "artifact";
     if (r.supply) {
       r.supply.published_at = new Date(r.supply.published_at);
@@ -211,7 +214,21 @@
     }));
   }
 
+  // SSE delivery follows commit order, which can differ from event time.
+  // A scan is transient. A committed result wins even over late progress.
+  function liveRows(rows) {
+    const finished = new Set(rows.filter(r => r.verdict !== "SCANNING").map(r => r.request_id));
+    const unique = new Map();
+    for (const r of rows) {
+      if (r.verdict === "SCANNING" && finished.has(r.request_id)) continue;
+      // Keep the first copy so an SSE replay during load is recognized as new.
+      if (!unique.has(r.rowKey)) unique.set(r.rowKey, r);
+    }
+    return [...unique.values()].sort((a, b) => b.ts - a.ts || b.subms - a.subms).slice(0, 500);
+  }
+
   async function load() {
+    const before = new Set(J.requests);
     const [overview, requests, quarantine, pol, registries, daily] = await Promise.all([
       getJSON("/api/overview"),
       getJSON("/api/requests?limit=500"),
@@ -227,7 +244,10 @@
       ...q, published_at: new Date(q.published_at), block_until: new Date(q.block_until),
     }));
     applyOverview(overview);
-    J.requests = (requests.requests || []).map(reviveEvent);
+    // Keep SSE updates delivered while the other panels were loading.
+    const arrived = J.requests.filter(r => !before.has(r));
+    J.requests = liveRows([...arrived, ...(requests.requests || []).map(reviveEvent),
+      ...(requests.scanning || []).map(reviveEvent)]);
     J.registries = (registries.registries || []).map((r) => ({ eco: r.eco, enabled: r.enabled, upstreams: r.upstreams || [] }));
     J.registriesPending = !!registries.pending_restart;
     J.registriesWarnings = registries.warnings || [];
@@ -396,7 +416,7 @@
     es = new EventSource("/api/events");
     es.onmessage = (m) => {
       const r = reviveEvent(JSON.parse(m.data));
-      J.requests = [r, ...J.requests].slice(0, 500);
+      J.requests = liveRows([r, ...J.requests]);
       fire("joei:event", r);
     };
     es.onopen = () => setConnected(true);

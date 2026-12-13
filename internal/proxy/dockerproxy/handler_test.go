@@ -512,6 +512,34 @@ func TestHandlerManifestAllowLogsVerdict(t *testing.T) {
 	}
 }
 
+func TestHandlerReferrersFallbackLogsOnlyDebug(t *testing.T) {
+	var logs bytes.Buffer
+	h, repo, _ := newTestHandlerWithLogger(t, stubScanner{}, stubAV{}, &recspy{}, zerolog.New(&logs))
+	digest := strings.Repeat("a", 64)
+	get := func(path string) {
+		t.Helper()
+		logs.Reset()
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/"+repo+"/"+path, nil))
+		if w.Code != http.StatusNotFound {
+			t.Fatalf("%s status %d", path, w.Code)
+		}
+	}
+	get("referrers/sha256:" + digest)
+	get("manifests/sha256-" + strings.Repeat("b", 64))
+	if !strings.Contains(logs.String(), `"verdict":"ERROR"`) {
+		t.Fatal("unrelated tag lost its diagnostic")
+	}
+	get("manifests/sha256-" + digest)
+	if strings.Contains(logs.String(), `"verdict":"ERROR"`) || strings.Contains(logs.String(), `"level":"warn"`) {
+		t.Errorf("optional metadata logged as a failure: %s", logs.String())
+	}
+	get("manifests/sha256-" + digest)
+	if !strings.Contains(logs.String(), `"verdict":"ERROR"`) {
+		t.Fatal("standalone tag lookup lost its diagnostic")
+	}
+}
+
 func TestHandlerManifestUnknownReturns404(t *testing.T) {
 	rec := &recspy{}
 	h, repo, _ := newTestHandler(t, stubScanner{}, stubAV{}, rec)
@@ -732,6 +760,11 @@ func TestHandlerSlowGateRecordsRealVerdict(t *testing.T) {
 	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/"+repo+"/manifests/"+ref, nil))
 
 	ev := rec.waitFor(t, func(e gate.Event) bool { return e.Verdict == gate.VerdictBlock })
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	if len(rec.events) != 1 {
+		t.Errorf("want only final verdict in history, got %+v", rec.events)
+	}
 	if len(ev.CVEs) != 1 || ev.CVEs[0].ID != "CVE-2026-1" {
 		t.Errorf("block event CVEs = %+v, want the finding", ev.CVEs)
 	}

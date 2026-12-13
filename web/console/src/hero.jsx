@@ -18,7 +18,7 @@ const FLOW_LEN = 12;
 // history. block === null means "passed every gate"; a number is the gate index
 // the package was rejected at. Returns [] when there is no history yet.
 function buildFlow() {
-  const reqs = (window.JOEI.requests || []).slice(0, FLOW_LEN);
+  const reqs = (window.JOEI.requests || []).filter(r => r.verdict !== "SCANNING").slice(0, FLOW_LEN);
   return reqs.map((r) => {
     const eco = window.JOEI.ECO[r.eco] ? r.eco : "pypi"; // guard unknown ecosystem
     let block = null;

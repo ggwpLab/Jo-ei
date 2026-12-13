@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The console orders live requests by event time and shows long Docker scans
+  as SCANNING until the final verdict. Progress no longer counts as an error.
+  Missing OCI fallback tags after a matching referrers probe log at debug
+  level while registry responses and actual failures remain visible.
+
 - Docker manifest HEAD responses declare the same Content-Length as GET,
   restoring Docker tag pulls. Unavailable cached manifests return an error
   before either method reports success.
