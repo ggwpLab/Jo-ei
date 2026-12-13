@@ -7,27 +7,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-13
+
+This patch restores Docker pulls by tag, repairs missing layers on repeat
+pulls and keeps scan progress out of the error count.
+
+### Upgrading from 1.2.0
+
+- **Trivy secret findings can now block an image.** If `image_scan.scanners`
+  includes `secret` (the default), the active policy applies its severity
+  threshold to these findings. An image previously allowed may be blocked
+  on its next scan.
+- Long Docker scans now appear as `SCANNING` in the live feed. Only the final
+  verdict enters history and counters. Clients still receive HTTP 503 with
+  `Retry-After` when the configured wait expires. Existing history is unchanged.
+
 ### Fixed
 
-- The console orders live requests by event time and shows long Docker scans
-  as SCANNING until the final verdict. Progress no longer counts as an error.
-  Missing OCI fallback tags after a matching referrers probe log at debug
-  level while registry responses and actual failures remain visible.
-
-- Docker manifest HEAD responses declare the same Content-Length as GET,
-  restoring Docker tag pulls. Unavailable cached manifests return an error
-  before either method reports success.
-- Docker pulls apply the severity threshold to Trivy secret findings and
-  rescan cached blobs when their malware checks expire.
-- Docker pulls cache config and layers even without a malware scanner, rebuild
-  missing blobs on the next manifest request, and finish accepted scans after
-  a disconnect even when `image_scan.client_wait_seconds` is zero.
+- Docker manifest `HEAD` and `GET` responses report the same `Content-Length`.
+  Both methods report an error if the cached manifest is unavailable.
+- Docker pulls cache the image configuration and layers even without a malware
+  scanner. The next manifest request restores missing blobs. Cached blobs
+  are rescanned when their malware checks expire.
+- Accepted Docker scans continue after a client disconnect even with
+  `image_scan.client_wait_seconds: 0`, resolving the known issue in 1.2.0.
+- The console orders requests by event time even when updates arrive late
+  or overlap a refresh. The final verdict replaces the matching scan in progress.
+- A missing OCI fallback tag after a matching referrers request now logs at
+  debug level. The registry still returns HTTP 404.
 - The console rejects registry settings that would leave the proxy without
   any working routes after restart.
 
 ### Changed
 
-- Release images use GoReleaser `dockers_v2` with the same multi-platform
+- Updated the Go toolchain to 1.27.5 and the Trivy CLI bundled in the Docker
+  image to 0.77.0. The Compose Trivy server remains at 0.76.1.
+- Updated `modernc.org/sqlite` to 1.64.0, `golang.org/x/net` to 0.65.0 and
+  `golang.org/x/crypto` to 0.61.0.
+- Release images use GoReleaser `dockers_v2` and retain the multi-platform
   and architecture-specific tags.
 
 ## [1.2.0] - 2026-12-04
@@ -788,7 +805,8 @@ First public release.
 - Distroless non-root Docker image and a compose stack with ClamAV and Trivy
   sidecars.
 
-[Unreleased]: https://github.com/ggwpLab/Jo-ei/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/ggwpLab/Jo-ei/compare/v1.2.1...HEAD
+[1.2.1]: https://github.com/ggwpLab/Jo-ei/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/ggwpLab/Jo-ei/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/ggwpLab/Jo-ei/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/ggwpLab/Jo-ei/compare/v0.6.0...v1.0.0
