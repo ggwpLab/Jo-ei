@@ -115,6 +115,7 @@ func run(ctx context.Context, cfgPath string) (runErr error) {
 		cache:          cache.AsArtifactCache(st.cache),
 		logger:         logger,
 		recorder:       mx.WrapRecorder(telemetry.NewHub(st.store, st.broadcaster)),
+		trackScan:      st.broadcaster.TrackScan,
 		adapterClient:  up.adapter,
 		downloadClient: up.download,
 		throttles:      up.breaker,

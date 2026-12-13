@@ -136,7 +136,7 @@ function Overview({ treatment, setTreatment, openThreat }) {
           <span>GATE</span><span style={{ textAlign: "right" }}>LATENCY</span><span>REQUEST ID</span><span></span>
         </div>
         {recent.map((r) => (
-          <FeedRow key={r.request_id} r={r} onOpen={openThreat} />
+          <FeedRow key={r.rowKey} r={r} onOpen={openThreat} />
         ))}
       </div>
     </div>

@@ -31,6 +31,7 @@ type sharedDeps struct {
 	policy         gate.PolicyDecider
 	avScanner      gate.AVScanner
 	recorder       gate.Recorder
+	trackScan      func(gate.Event) func()
 	// adapterClient fetches upstream metadata; downloadClient downloads artifacts
 	// and serves transparent proxy requests. Both share one per-host
 	// concurrency-limiting transport so all traffic to a registry counts against
@@ -79,6 +80,7 @@ func buildProxyRoutes(cfg *config.Config, shared sharedDeps, sc scanners, up ups
 			Cache:         artifactCache,
 			MaxLayerBytes: cfg.ImageScan.MaxLayerBytes,
 			Recorder:      shared.recorder,
+			TrackScan:     shared.trackScan,
 			Logger:        shared.logger,
 			HTTPClient:    up.docker,
 			Throttles:     up.breaker,

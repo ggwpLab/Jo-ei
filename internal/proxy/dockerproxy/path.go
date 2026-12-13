@@ -6,11 +6,12 @@ import "strings"
 type RequestKind int
 
 const (
-	KindUnknown  RequestKind = iota
-	KindPing                 // GET /v2/
-	KindManifest             // GET|HEAD /v2/<repo>/manifests/<ref>
-	KindBlob                 // GET /v2/<repo>/blobs/<digest>
-	KindTagList              // GET /v2/<repo>/tags/list
+	KindUnknown   RequestKind = iota
+	KindPing                  // GET /v2/
+	KindManifest              // GET|HEAD /v2/<repo>/manifests/<ref>
+	KindBlob                  // GET /v2/<repo>/blobs/<digest>
+	KindReferrers             // GET /v2/<repo>/referrers/<digest>
+	KindTagList               // GET /v2/<repo>/tags/list
 )
 
 // ParsedPath is the result of classifying a V2 path (with the /v2 mux prefix
@@ -35,6 +36,9 @@ func ParsePath(p string) ParsedPath {
 	}
 	if repo, ref, ok := splitRepoVerb(trimmed, "blobs"); ok {
 		return ParsedPath{Kind: KindBlob, Repo: repo, Reference: ref}
+	}
+	if repo, ref, ok := splitRepoVerb(trimmed, "referrers"); ok {
+		return ParsedPath{Kind: KindReferrers, Repo: repo, Reference: ref}
 	}
 	if strings.HasSuffix(trimmed, "/tags/list") {
 		repo := strings.TrimSuffix(trimmed, "/tags/list")

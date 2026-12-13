@@ -26,9 +26,10 @@ type Config struct {
 	Tags    *tagIndex
 	// Attest remembers attestation manifests' blobs so they can be served
 	// to clients that fetch them (containerd). Optional.
-	Attest   *attestationBlobs
-	Recorder gate.Recorder
-	Logger   zerolog.Logger
+	Attest    *attestationBlobs
+	Recorder  gate.Recorder
+	TrackScan func(gate.Event) func()
+	Logger    zerolog.Logger
 	// Throttles reports upstream hosts in a post-throttle cooldown; optional
 	// (see proxy.HandlerConfig.Throttles).
 	Throttles upstream.ThrottleLookup
@@ -42,8 +43,9 @@ const scanInProgressRetryAfter = 30 * time.Second
 
 // Handler implements the Docker Registry V2 pull-through flow.
 type Handler struct {
-	cfg Config
-	log zerolog.Logger // cfg.Logger tagged component=docker, ecosystem=docker
+	probes referrerProbes
+	cfg    Config
+	log    zerolog.Logger // cfg.Logger tagged component=docker, ecosystem=docker
 }
 
 // NewHandler creates a Docker proxy handler.
@@ -65,6 +67,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case KindBlob:
 		h.serveBlob(w, r, pp)
 	default:
+		if pp.Kind == KindReferrers {
+			h.probes.observe(r.Method, pp)
+		}
 		h.writeError(w, http.StatusNotFound, "NOT_FOUND", "unsupported registry path")
 	}
 }
@@ -74,22 +79,35 @@ func (h *Handler) serveManifest(w http.ResponseWriter, r *http.Request, pp Parse
 	start := time.Now()
 	log := logx.Logger(r.Context(), h.log).With().Str("package", pp.Repo).Str("version", pp.Reference).Logger()
 
+	probe := h.probes.observe(r.Method, pp)
 	res, pending := h.evaluate(r, pp)
 	digest, v, err := res.digest, res.v, res.err
 	if pending != nil {
 		// The scan is still running (it carries on and caches its verdict);
 		// answer before the client's own header timeout cuts the connection,
 		// and record the scan's real outcome when it lands.
-		log.Info().Dur("waited", h.cfg.ClientWait).Msg("image scan still running; asking the client to retry")
-		h.record(log, requestID, pp, gate.VerdictError, gate.GateImageScan, "scan_in_progress", http.StatusServiceUnavailable, start, nil)
-		go h.recordWhenDone(log, requestID, pp, start, pending)
+		progress := gate.Event{
+			RequestID: requestID, Time: time.Now(), Ecosystem: "docker", Package: pp.Repo,
+			Version: h.displayVersion(pp, pp.Reference), Verdict: gate.VerdictScanning, Gate: gate.GateImageScan,
+			Reason: "scan_in_progress", HTTPStatus: http.StatusServiceUnavailable, LatencyMS: time.Since(start).Milliseconds(),
+		}
+		logx.Outcome(log, progress)
+		var done func()
+		if h.cfg.TrackScan != nil {
+			done = h.cfg.TrackScan(progress)
+		}
+		go func() {
+			if done != nil {
+				defer done()
+			}
+			h.recordWhenDone(log, requestID, pp, start, pending, probe)
+		}()
 		httpx.SetRetryAfter(w.Header(), scanInProgressRetryAfter)
 		h.writeError(w, http.StatusServiceUnavailable, "UNAVAILABLE", "image scan in progress; retry shortly")
 		return
 	}
 	if err != nil {
-		f := h.gateFailure(log, err)
-		h.record(log, requestID, pp, gate.VerdictError, gate.GateImageScan, f.reason, f.status, start, nil)
+		f := h.recordFailure(log, requestID, pp, start, err, probe)
 		if f.retry > 0 {
 			httpx.SetRetryAfter(w.Header(), f.retry)
 		}
@@ -211,11 +229,10 @@ func (h *Handler) evaluate(r *http.Request, pp ParsedPath) (res gateResult, pend
 // answered 503 "scan in progress": the first verdict (with its findings) or the
 // failure, which would otherwise surface nowhere while every retry got another
 // 503.
-func (h *Handler) recordWhenDone(log zerolog.Logger, requestID string, pp ParsedPath, start time.Time, pending <-chan gateResult) {
+func (h *Handler) recordWhenDone(log zerolog.Logger, requestID string, pp ParsedPath, start time.Time, pending <-chan gateResult, probe bool) {
 	res := <-pending
 	if res.err != nil {
-		f := h.gateFailure(log, res.err)
-		h.record(log, requestID, pp, gate.VerdictError, gate.GateImageScan, f.reason, f.status, start, nil)
+		h.recordFailure(log, requestID, pp, start, res.err, probe)
 		return
 	}
 	displayVer := h.displayVersion(pp, res.digest)
@@ -237,14 +254,26 @@ type gateOutcome struct {
 	retry     time.Duration
 }
 
+func (h *Handler) recordFailure(log zerolog.Logger, requestID string, pp ParsedPath, start time.Time, err error, probe bool) gateOutcome {
+	f := h.gateFailure(log, err, probe)
+	if !probe || f.status != http.StatusNotFound {
+		h.record(log, requestID, pp, gate.VerdictError, gate.GateImageScan, f.reason, f.status, start, nil)
+	}
+	return f
+}
+
 // gateFailure classifies and logs an Evaluate error.
-func (h *Handler) gateFailure(log zerolog.Logger, err error) gateOutcome {
+func (h *Handler) gateFailure(log zerolog.Logger, err error, probe bool) gateOutcome {
 	atts, hasAtts := upstream.AttemptsFrom(err)
 	// Every mirror answered 404/410 for the manifest: it does not exist (a
 	// typo'd tag, or a client's OCI referrers tag-schema fallback probe).
 	// Answer with the registry's own MANIFEST_UNKNOWN, not a 502 gate failure.
 	if errors.Is(err, errManifestNotFound) {
-		log.Warn().Array("upstream_attempts", atts).Msg("manifest not found on any upstream")
+		if probe {
+			log.Debug().Array("upstream_attempts", atts).Msg("no OCI referrers fallback tag")
+		} else {
+			log.Warn().Array("upstream_attempts", atts).Msg("manifest not found on any upstream")
+		}
 		return gateOutcome{status: http.StatusNotFound, reason: "manifest_not_found", code: "MANIFEST_UNKNOWN", msg: "manifest unknown"}
 	}
 	// The rest were throttled: neither proof of absence nor an outage.
@@ -413,7 +442,9 @@ type HandlerDeps struct {
 	Cache         cache.Cache
 	MaxLayerBytes int64
 	Recorder      gate.Recorder
-	Logger        zerolog.Logger
+	// TrackScan shows temporary progress until the returned cleanup runs.
+	TrackScan func(gate.Event) func()
+	Logger    zerolog.Logger
 	// RecheckTTL: cached image verdicts older than this are re-evaluated by the
 	// full gate on the next pull (0 = never expire). Wire min of the enabled
 	// per-gate TTLs.
@@ -448,5 +479,5 @@ func New(d HandlerDeps) http.Handler {
 		maxLayerBytes: d.MaxLayerBytes, recheckTTL: d.RecheckTTL, malwareTTL: d.MalwareTTL,
 		tempDir: d.TempDir, logger: d.Logger,
 	})
-	return NewHandler(Config{Adapter: adapter, Gate: mgate, Store: store, Tags: tags, Attest: newAttestationBlobs(0), Recorder: d.Recorder, Logger: d.Logger, Throttles: d.Throttles, ClientWait: d.ClientWait})
+	return NewHandler(Config{Adapter: adapter, Gate: mgate, Store: store, Tags: tags, Attest: newAttestationBlobs(0), Recorder: d.Recorder, TrackScan: d.TrackScan, Logger: d.Logger, Throttles: d.Throttles, ClientWait: d.ClientWait})
 }

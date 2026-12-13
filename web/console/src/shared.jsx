@@ -141,6 +141,7 @@ function Eco({ id, size }) {
 
 /* ---------- verdict badge ---------- */
 function Verdict({ v }) {
+  if (v === "SCANNING") return <span className="badge" style={{ color: "var(--gold-l)" }}>SCANNING</span>;
   if (v === "PASS")  return <span className="badge pass"><i className="dot" style={{width:5,height:5,borderRadius:9,background:"currentColor"}}></i>PASS</span>;
   if (v === "CACHE") return <span className="badge cache">CACHE HIT</span>;
   if (v === "BLOCK") return <span className="badge block">BLOCKED</span>;

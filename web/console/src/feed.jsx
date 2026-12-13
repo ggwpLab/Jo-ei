@@ -83,15 +83,16 @@ function LiveFeed({ openThreat }) {
   // A new filter restarts the live window at its first page.
   useEffect(() => { setVisible(PAGE_SIZE); }, [filter]);
 
-  // Live window: prepend SSE events and resync on full refresh. Kept warm even
+  // Share the overview's ordered live window, including on resume. Kept warm even
   // in history mode so switching back to a live filter is instant.
   useEffect(() => {
     const onEvent = (e) => {
       if (paused) return;
-      setNewId(e.detail.request_id);
-      setRows((rs) => [e.detail, ...rs].slice(0, 500));
+      setNewId(e.detail.rowKey);
+      setRows(JOEI.requests);
     };
-    const onData = () => { if (!paused) setRows(JOEI.requests.slice(0, 500)); };
+    const onData = () => { if (!paused) setRows(JOEI.requests); };
+    onData();
     window.addEventListener("joei:event", onEvent);
     window.addEventListener("joei:data", onData);
     return () => {
@@ -212,7 +213,7 @@ function LiveFeed({ openThreat }) {
           )
         ) : (
           page.map((r) => (
-            <FeedRow key={r.request_id} r={r} onOpen={openThreat} isNew={r.request_id === newId} />
+            <FeedRow key={r.rowKey} r={r} onOpen={openThreat} isNew={r.rowKey === newId} />
           ))
         )}
 

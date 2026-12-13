@@ -15,12 +15,38 @@ const subscriberBuffer = 16
 type Broadcaster struct {
 	mu     sync.Mutex
 	subs   map[chan gate.Event]struct{}
+	scans  map[string]gate.Event
 	closed bool
 }
 
 // NewBroadcaster creates an empty Broadcaster.
 func NewBroadcaster() *Broadcaster {
-	return &Broadcaster{subs: map[chan gate.Event]struct{}{}}
+	return &Broadcaster{subs: map[chan gate.Event]struct{}{}, scans: map[string]gate.Event{}}
+}
+
+// TrackScan publishes live progress separately from committed verdicts. The
+// caller removes it even when the outcome is an unrecorded metadata response.
+func (b *Broadcaster) TrackScan(ev gate.Event) func() {
+	b.mu.Lock()
+	b.scans[ev.RequestID] = ev
+	b.mu.Unlock()
+	b.Publish(ev)
+	return func() {
+		b.mu.Lock()
+		delete(b.scans, ev.RequestID)
+		b.mu.Unlock()
+	}
+}
+
+// Scans restores ongoing work on a console reload, without paging it into history.
+func (b *Broadcaster) Scans() []gate.Event {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	out := make([]gate.Event, 0, len(b.scans))
+	for _, ev := range b.scans {
+		out = append(out, ev)
+	}
+	return out
 }
 
 // Subscribe registers a subscriber. The returned cancel func releases it and

@@ -14,7 +14,7 @@ function loadConsole(...pages) {
       assert.ok(path.startsWith("/api/requests?"), path);
       return Response.json(pages.shift());
     },
-    dispatchEvent() {}, setInterval() {},
+    dispatchEvent() {}, setInterval(fn, ms) { if (ms === 15000) context.refreshPanels = fn; },
     document: { addEventListener() {}, getElementById() {} },
     // Collect JSX children so assertions see the text emitted by the drawer.
     React: {
@@ -28,6 +28,35 @@ function loadConsole(...pages) {
   vm.runInNewContext(bundle, context, { filename: "app.bundle.js" });
   return context;
 }
+
+test("the live feed orders late events and replaces scan progress by request ID", async () => {
+  const ui = loadConsole();
+  await new Promise(setImmediate);
+  const event = (request_id, verdict, sec) => ({
+    eco: "docker", pkg: "library/example", request_id, verdict, ts: `2026-01-02T00:00:0${sec}Z`,
+  });
+  let stream;
+  ui.EventSource = class { constructor() { stream = this; } };
+  ui.fetch = async (path) => Response.json(path === "/api/overview" ? { gates: {}, cache: {} }
+    : path.startsWith("/api/requests") ? { requests: [event("new", "PASS", 5)], scanning: [event("slow", "SCANNING", 1)] } : {});
+  await ui.JOEI.login("operator", "test");
+  function push(row) { stream.onmessage({ data: JSON.stringify(row) }); }
+  const rows = () => Array.from(ui.JOEI.requests, (r) => r.request_id + "-" + r.verdict);
+  assert.deepEqual(rows(), ["new-PASS", "slow-SCANNING"]);
+  push(event("slow", "SCANNING", 1));
+  assert.deepEqual(rows(), ["new-PASS", "slow-SCANNING"]);
+  push(event("slow", "ERROR", 3));
+  push(event("slow", "SCANNING", 1));
+  push(event("slow", "ERROR", 3));
+  assert.deepEqual(rows(), ["new-PASS", "slow-ERROR"]);
+  ui.refreshPanels();
+  push(event("slow", "ERROR", 3));
+  await new Promise(setImmediate);
+  assert.deepEqual(rows(), ["new-PASS", "slow-ERROR"], "a stale refresh resurrected scan progress");
+  push({ ...event("a", "PASS", 6), ts: "2026-01-02T00:00:06.111222333Z" });
+  push({ ...event("b", "PASS", 6), ts: "2026-01-02T00:00:06.111222332Z" });
+  assert.deepEqual(rows().slice(0, 2), ["a-PASS", "b-PASS"]);
+});
 
 test("paging older history preserves the selected event's CVE details", async () => {
   const id = "CVE-2025-1234";
